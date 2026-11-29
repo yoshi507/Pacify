@@ -1,0 +1,22 @@
+pkgname=pacify
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Lightweight desktop application for managing packages across Linux package managers"
+arch=('any')
+url="https://github.com/yoshi507/Pacify"
+license=('custom')
+depends=('python' 'tk' 'polkit')
+source=("pacify-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/pacify-$pkgver"
+  install -d "$pkgdir/usr/lib/pacify"
+  install -d "$pkgdir/usr/bin"
+  install -d "$pkgdir/usr/share/applications"
+  install -d "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  cp -a pacify "$pkgdir/usr/lib/pacify/"
+  install -m 0755 packaging/pacify-launcher "$pkgdir/usr/bin/pacify"
+  install -m 0644 packaging/pacify.desktop "$pkgdir/usr/share/applications/pacify.desktop"
+  install -m 0644 packaging/pacify.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pacify.svg"
+}
