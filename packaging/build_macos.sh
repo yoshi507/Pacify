@@ -12,12 +12,13 @@ python3 -c 'import PyInstaller' || {
 }
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/pacify-macos.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
-mkdir -p "$root/dist/macos"
+mkdir -p "$root/dist/macos" "$root/dist"
 PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" python3 -m PyInstaller \
     --clean --noconfirm --windowed --name Pacify \
     --osx-bundle-identifier com.pacify.Pacify \
     --distpath "$root/dist/macos" --workpath "$temporary/work" \
     "$root/packaging/launcher.py"
-hdiutil create -volname "Pacify" -srcfolder "$root/dist/macos/Pacify.app" \\
-    -ov -format UDZO "$root/dist/Pacify-1.0.0.dmg"
-printf 'Built %s\\n' "$root/dist/Pacify-1.0.0.dmg"
+
+hdiutil create -volname "Pacify" -srcfolder "$root/dist/macos/Pacify.app" \
+    -ov -format UDZO "$root/dist/Pacify.dmg"
+printf 'Built %s\n' "$root/dist/Pacify.dmg"
