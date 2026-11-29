@@ -9,7 +9,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows-exe:
@@ -48,5 +48,43 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Pacify-macOS-DMG
-          path: dist/*.dmg
+          path: dist/Pacify.dmg
           if-no-files-found: error
+
+  publish-release-installers:
+    name: Publish direct installers to v1.0.0
+    runs-on: ubuntu-latest
+    needs:
+      - windows-exe
+      - macos-dmg
+    steps:
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Pacify-Windows-EXE
+          path: release-assets/windows
+      - name: Download macOS installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Pacify-macOS-DMG
+          path: release-assets/macos
+      - name: Upload loose installers and clean release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release-assets/windows/Pacify.exe
+          test -s release-assets/macos/Pacify.dmg
+          gh release upload v1.0.0 \
+            release-assets/windows/Pacify.exe \
+            release-assets/macos/Pacify.dmg \
+            --repo "${GITHUB_REPOSITORY}" --clobber
+
+          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.0" --jq '.id')
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" --paginate \
+            --jq '.[] | select(.name != "pacify_1.0.0_all.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg") | .id' |
+          while read -r asset_id; do
+            [ -n "$asset_id" ] || continue
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
+          done
