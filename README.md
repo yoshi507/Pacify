@@ -56,36 +56,22 @@ declares `python3-tk` and `pkexec` as runtime dependencies.
 
 ## Platform builds
 
-Linux Flatpak and AppImage builds:
+The Windows, macOS, and Linux AppImage builds run automatically through
+GitHub Actions. Open the repository's **Actions** tab and select
+**Build Pacify desktop releases**. The workflow also runs on pushes to
+`main` and version tags beginning with `v`.
 
-```sh
-make flatpak
-make appimage
-```
+Each completed workflow run publishes three downloadable artifacts:
+`Pacify-Linux-AppImage`, `Pacify-Windows-EXE`, and
+`Pacify-macOS-DMG`. The Windows build is a single-file executable; the
+macOS build is a compressed DMG containing `Pacify.app`.
 
-`make flatpak` requires `flatpak`, `flatpak-builder`, and the GNOME 50 runtime
-and SDK (the SDK's Python must include Tk). `make appimage` requires Python
-with Tk, PyInstaller, linuxdeploy with its AppImage output support, and
-appimagetool. These builds produce
-`dist/pacify.flatpak` and `dist/pacify-x86_64.AppImage`; the `.deb` is built
-separately. A Flatpak runs in a sandbox and uses `flatpak-spawn` to reach host
-package-manager commands, so its manifest explicitly requests host Flatpak
-access and access to the user's home directory. Review those permissions
-before installing the Flatpak build.
-
-On macOS, `make macos` builds `dist/macos/Pacify.app`; it requires Python 3
-with Tk and PyInstaller. On Windows, run
-`powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1` with
-Python 3/Tk and PyInstaller installed; it builds `dist/windows/Pacify/Pacify.exe`.
-
-When an app's Install button is clicked, its source chooser includes only
-package managers that returned that app in the search. If the chosen manager
-has become unavailable or is not configured, Pacify asks whether to set it up.
-Choosing **No** cancels the installation; choosing **Yes** sets up the manager
-using the distribution's native package manager where supported, then retries
-the requested install. Package-manager setup may require PolicyKit
-authorization. Pacify does not run arbitrary setup commands from search
-results.
+The Linux AppImage can also be built locally with `make appimage`. It
+requires Python with Tk, PyInstaller, linuxdeploy with AppImage output
+support, and appimagetool. The Debian package is built separately with
+`make deb`. Flatpak builds use `make flatpak` and require
+`flatpak`, `flatpak-builder`, and the GNOME 50 runtime and SDK (the SDK's
+Python must include Tk).
 
 ## Supported operations and limitations
 
