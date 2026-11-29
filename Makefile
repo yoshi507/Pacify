@@ -1,4 +1,4 @@
-.PHONY: test deb flatpak appimage macos
+.PHONY: test deb flatpak macos
 
 test:
 	python3 -m unittest discover -s tests -v
@@ -8,9 +8,6 @@ deb:
 
 flatpak:
 	./packaging/build_flatpak.sh
-
-appimage:
-	./packaging/build_appimage.sh
 
 macos:
 	./packaging/build_macos.sh
