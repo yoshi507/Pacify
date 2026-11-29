@@ -75,7 +75,14 @@ jobs:
       - name: Install Flatpak build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak flatpak-builder python3-tk python3-venv
+      - name: Build self-contained Linux app
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pacify-build"
+          "$RUNNER_TEMP/pacify-build/bin/python" -m pip install --upgrade pip pyinstaller
+          mkdir -p dist/flatpak-app
+          PYTHONPATH=. "$RUNNER_TEMP/pacify-build/bin/pyinstaller" --clean --noconfirm --onedir --windowed --name pacify --distpath dist/flatpak-app --workpath "$RUNNER_TEMP/pacify-work" packaging/launcher.py
+          test -x dist/flatpak-app/pacify/pacify
       - name: Build Flatpak bundle
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
