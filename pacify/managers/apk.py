@@ -1,5 +1,12 @@
+import re
+
 from ..model import Package, Update
 from .base import PackageManager
+
+
+def _split_apk_name_version(value):
+    match = re.match(r"^(.+?)-(\\d[^\\s]*)$", value)
+    return match.groups() if match else (value, "")
 
 
 class ApkManager(PackageManager):
@@ -9,18 +16,23 @@ class ApkManager(PackageManager):
 
     def search(self, query):
         result = self._run(["apk", "search", "-v", "--", query], check=False)
-        return [
-            Package(self.name, line.split("-", 1)[0], "", line.rsplit("-", 1)[-1])
-            for line in result.stdout.splitlines()
-            if line.strip() and not line.startswith("WARNING:")
-        ][:50]
+        packages = []
+        for line in result.stdout.splitlines():
+            fields = line.split(None, 1)
+            if not fields or line.startswith("WARNING:"):
+                continue
+            name, version = _split_apk_name_version(fields[0])
+            packages.append(Package(self.name, name, fields[1] if len(fields) > 1 else "", version))
+        return packages[:50]
 
     def installed(self):
         result = self._run(["apk", "info", "-v"])
-        return [
-            Package(self.name, line.rsplit("-", 1)[0], "", line.rsplit("-", 1)[-1], True)
-            for line in result.stdout.splitlines() if line.strip()
-        ]
+        packages = []
+        for line in result.stdout.splitlines():
+            if line.strip():
+                name, version = _split_apk_name_version(line.strip())
+                packages.append(Package(self.name, name, "", version, True))
+        return packages
 
     def updates(self):
         result = self._run(["apk", "version", "-l", "<"], check=False)
