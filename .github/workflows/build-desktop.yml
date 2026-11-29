@@ -51,39 +51,140 @@ jobs:
           path: dist/Pacify.dmg
           if-no-files-found: error
 
+  linux-deb:
+    name: Linux DEB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build DEB
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev
+          ./packaging/build_deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-Linux-DEB
+          path: dist/pacify_1.0.0_all.deb
+          if-no-files-found: error
+
+  linux-flatpak:
+    name: Linux Flatpak
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flatpak build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+      - name: Build Flatpak bundle
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --force-clean --install-deps-from=flathub --repo=dist/flatpak-repo dist/flatpak-build packaging/flatpak/com.pacify.Pacify.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo dist/flatpak-repo dist/Pacify.flatpak com.pacify.Pacify stable
+          test -s dist/Pacify.flatpak
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-Linux-Flatpak
+          path: dist/Pacify.flatpak
+          if-no-files-found: error
+
+  linux-rpm:
+    name: Fedora RPM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build RPM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          mkdir -p "$HOME/rpmbuild/SOURCES" "$HOME/rpmbuild/SPECS"
+          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.0.0.tar.gz" --transform='s,^,pacify-1.0.0/,' pacify packaging
+          cp packaging/rpm/pacify.spec "$HOME/rpmbuild/SPECS/pacify.spec"
+          rpmbuild -bb "$HOME/rpmbuild/SPECS/pacify.spec"
+          mkdir -p dist
+          cp "$HOME"/rpmbuild/RPMS/noarch/*.rpm dist/
+          test -s dist/pacify-1.0.0-1.noarch.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-Linux-RPM
+          path: dist/pacify-1.0.0-1.noarch.rpm
+          if-no-files-found: error
+
+  linux-arch:
+    name: Arch Linux package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Arch package in Arch Linux
+        run: |
+          mkdir -p "$RUNNER_TEMP/pacify-arch"
+          cp packaging/arch/PKGBUILD "$RUNNER_TEMP/pacify-arch/PKGBUILD"
+          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.0.0.tar.gz" --transform='s,^,pacify-1.0.0/,' pacify packaging
+          docker run --rm -v "$RUNNER_TEMP/pacify-arch:/build" archlinux:latest bash -lc '
+            pacman -Syu --noconfirm
+            pacman -S --noconfirm --needed base-devel python tk polkit
+            useradd -m builder
+            chown -R builder:builder /build
+            su builder -c "cd /build && makepkg --noconfirm --cleanbuild"
+          '
+          mkdir -p dist
+          cp "$RUNNER_TEMP"/pacify-arch/*.pkg.tar.zst dist/
+          test -s dist/pacify-1.0.0-1-any.pkg.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-Linux-Arch
+          path: dist/pacify-1.0.0-1-any.pkg.tar.zst
+          if-no-files-found: error
+
   publish-release-installers:
     name: Publish direct installers to v1.0.0
     runs-on: ubuntu-latest
     needs:
       - windows-exe
       - macos-dmg
+      - linux-deb
+      - linux-flatpak
+      - linux-rpm
+      - linux-arch
     steps:
-      - name: Download Windows installer
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: Pacify-Windows-EXE
-          path: release-assets/windows
-      - name: Download macOS installer
-        uses: actions/download-artifact@v4
+          path: release-assets
+      - uses: actions/download-artifact@v4
         with:
           name: Pacify-macOS-DMG
-          path: release-assets/macos
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pacify-Linux-DEB
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pacify-Linux-Flatpak
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pacify-Linux-RPM
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pacify-Linux-Arch
+          path: release-assets
       - name: Upload loose installers and clean release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          test -s release-assets/windows/Pacify.exe
-          test -s release-assets/macos/Pacify.dmg
-          gh release upload v1.0.0 \
-            release-assets/windows/Pacify.exe \
-            release-assets/macos/Pacify.dmg \
-            --repo "${GITHUB_REPOSITORY}" --clobber
+          for file in Pacify.exe Pacify.dmg pacify_1.0.0_all.deb Pacify.flatpak pacify-1.0.0-1.noarch.rpm pacify-1.0.0-1-any.pkg.tar.zst; do
+            test -s "release-assets/$file"
+          done
+          gh release upload v1.0.0 release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
 
           release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.0" --jq '.id')
           gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" --paginate \
-            --jq '.[] | select(.name != "pacify_1.0.0_all.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg") | .id' |
+            --jq '.[] | select(.name != "pacify_1.0.0_all.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.0.0-1.noarch.rpm" and .name != "pacify-1.0.0-1-any.pkg.tar.zst") | .id' |
           while read -r asset_id; do
             [ -n "$asset_id" ] || continue
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
