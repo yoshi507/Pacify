@@ -1,6 +1,6 @@
 app-id: com.pacify.Pacify
 runtime: org.gnome.Platform
-runtime-version: "50"
+runtime-version: "49"
 sdk: org.gnome.Sdk
 command: pacify
 finish-args:
@@ -13,13 +13,53 @@ finish-args:
   - --talk-name=org.freedesktop.Flatpak
   - --talk-name=org.freedesktop.PolicyKit1
 modules:
+  - name: tcl
+    buildsystem: autotools
+    config-opts:
+      - --disable-zipfs
+    subdir: unix
+    post-install:
+      - chmod 755 /app/lib/libtcl*.so
+    cleanup:
+      - /bin
+      - /lib/pkgconfig
+      - /man
+    sources:
+      - type: archive
+        url: https://prdownloads.sourceforge.net/tcl/tcl9.0.3-src.tar.gz
+        sha256: 2537ba0c86112c8c953f7c09d33f134dd45c0fb3a71f2d7f7691fd301d2c33a6
+  - name: tk
+    buildsystem: autotools
+    config-opts:
+      - --disable-zipfs
+    subdir: unix
+    post-install:
+      - chmod 755 /app/lib/libtcl*tk*.so
+    cleanup:
+      - /bin
+      - /lib/pkgconfig
+      - /man
+    sources:
+      - type: archive
+        url: https://prdownloads.sourceforge.net/tcl/tk9.0.3-src.tar.gz
+        sha256: bf344efadb618babb7933f69275620f72454d1c8220130da93e3f7feb0efbf9b
+  - name: tkinter
+    buildsystem: simple
+    build-commands:
+      - pip3 install --prefix=${FLATPAK_DEST} --no-build-isolation .
+    sources:
+      - type: git
+        url: https://github.com/iwalton3/tkinter-standalone
+        commit: 8e78e38ef0cceb44a3a0062e1c314a4ff3f981db
   - name: pacify
     buildsystem: simple
     build-commands:
-      - python3 -c 'import tkinter'
+      - export PYTHONPATH=/app/lib/python3.13/site-packages
+      - export LD_LIBRARY_PATH=/app/lib:${LD_LIBRARY_PATH}
+      - python3 -c 'import tkinter; import _tkinter'
       - python3 -m venv build/venv
-      - build/venv/bin/python -m pip install --disable-pip-version-check pyinstaller
-      - PYTHONPATH=. build/venv/bin/pyinstaller --clean --noconfirm --onedir --windowed --name pacify --distpath build/dist --workpath build/work packaging/launcher.py
+      - PYTHONPATH=/app/lib/python3.13/site-packages build/venv/bin/python -m pip install --disable-pip-version-check pyinstaller
+      - PYTHONPATH=/app/lib/python3.13/site-packages LD_LIBRARY_PATH=/app/lib:${LD_LIBRARY_PATH} build/venv/bin/pyinstaller --clean --noconfirm --onedir --windowed --name pacify --distpath build/dist --workpath build/work packaging/launcher.py
       - install -d /app/bin /app/lib/pacify /app/share/applications /app/share/icons/hicolor/scalable/apps
       - cp -R build/dist/pacify/. /app/lib/pacify/
       - install -Dm755 packaging/flatpak/pacify-launcher /app/bin/pacify
