@@ -54,24 +54,21 @@ sudo apt install ./dist/pacify_*.deb
 The `.deb` installs the application, a desktop launcher, and its icon. It
 declares `python3-tk` and `pkexec` as runtime dependencies.
 
-## Platform builds
+## Windows and macOS builds
 
-The Windows, macOS, and Linux AppImage builds run automatically through
+The Windows executable and macOS disk image are built automatically through
 GitHub Actions. Open the repository's **Actions** tab and select
-**Build Pacify desktop releases**. The workflow also runs on pushes to
-`main` and version tags beginning with `v`.
+**Build Pacify desktop releases**. The workflow runs on pushes to `main`,
+version tags beginning with `v`, or manual dispatch.
 
-Each completed workflow run publishes three downloadable artifacts:
-`Pacify-Linux-AppImage`, `Pacify-Windows-EXE`, and
-`Pacify-macOS-DMG`. The Windows build is a single-file executable; the
-macOS build is a compressed DMG containing `Pacify.app`.
+Each successful run publishes two downloadable artifacts:
+`Pacify-Windows-EXE` and `Pacify-macOS-DMG`. The Windows build is a
+single-file executable; the macOS build is a compressed DMG containing
+`Pacify.app`.
 
-The Linux AppImage can also be built locally with `make appimage`. It
-requires Python with Tk, PyInstaller, linuxdeploy with AppImage output
-support, and appimagetool. The Debian package is built separately with
-`make deb`. Flatpak builds use `make flatpak` and require
-`flatpak`, `flatpak-builder`, and the GNOME 50 runtime and SDK (the SDK's
-Python must include Tk).
+Flatpak builds use `make flatpak` and require `flatpak`,
+`flatpak-builder`, and the GNOME 50 runtime and SDK (the SDK's Python must
+include Tk).
 
 ## Supported operations and limitations
 
