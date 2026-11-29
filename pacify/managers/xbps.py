@@ -5,7 +5,7 @@ from .base import PackageManager
 
 
 def _split_xbps_name_version(value):
-    match = re.match(r"^(.+?)-(\\d[^\\s]*)$", value)
+    match = re.match(r"^(.+?)-(\d[^\s]*)$", value)
     return match.groups() if match else (value, "")
 
 
