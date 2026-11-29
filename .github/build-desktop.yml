@@ -1,0 +1,72 @@
+name: Build Pacify desktop releases
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  linux-appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk libfuse2
+          python -m pip install --upgrade pip pyinstaller
+          curl -L https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -o /tmp/linuxdeploy
+          curl -L https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o /tmp/appimagetool
+          sudo install -m 0755 /tmp/linuxdeploy /usr/local/bin/linuxdeploy
+          sudo install -m 0755 /tmp/appimagetool /usr/local/bin/appimagetool
+      - name: Build AppImage
+        run: |
+          mkdir -p dist
+          APPIMAGE_EXTRACT_AND_RUN=1 ./packaging/build_appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-Linux-AppImage
+          path: dist/*.AppImage
+
+  windows-exe:
+    name: Windows EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip pyinstaller
+      - name: Build EXE
+        shell: pwsh
+        run: ./packaging/build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-Windows-EXE
+          path: dist/windows/Pacify.exe
+
+  macos-dmg:
+    name: macOS DMG
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip pyinstaller
+      - name: Build DMG
+        run: |
+          chmod +x packaging/build_macos.sh
+          ./packaging/build_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pacify-macOS-DMG
+          path: dist/*.dmg
