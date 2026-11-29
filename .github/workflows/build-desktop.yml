@@ -86,7 +86,7 @@ jobs:
       - name: Build Flatpak bundle
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --user --force-clean --install-deps-from=flathub --repo=dist/flatpak-repo dist/flatpak-build packaging/flatpak/com.pacify.Pacify.yml
+          flatpak-builder --user --force-clean --default-branch=main --install-deps-from=flathub --repo=dist/flatpak-repo dist/flatpak-build packaging/flatpak/com.pacify.Pacify.yml
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo dist/flatpak-repo dist/Pacify.flatpak com.pacify.Pacify main
           test -s dist/Pacify.flatpak
       - uses: actions/upload-artifact@v4
