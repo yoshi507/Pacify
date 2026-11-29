@@ -1,5 +1,12 @@
+import re
+
 from ..model import Package, Update
 from .base import PackageManager
+
+
+def _split_xbps_name_version(value):
+    match = re.match(r"^(.+?)-(\\d[^\\s]*)$", value)
+    return match.groups() if match else (value, "")
 
 
 class XbpsManager(PackageManager):
@@ -11,31 +18,29 @@ class XbpsManager(PackageManager):
         result = self._run(["xbps-query", "-Rs", query], check=False, timeout=120)
         packages = []
         for line in result.stdout.splitlines():
-            fields = line.split()
+            fields = line.split(None, 2)
             if len(fields) >= 2:
-                name_version = fields[1]
-                name, _, version = name_version.rpartition("-")
-                if name:
-                    packages.append(Package(self.name, name, " ".join(fields[2:]), version))
+                name, version = _split_xbps_name_version(fields[1])
+                packages.append(Package(self.name, name, fields[2] if len(fields) > 2 else "", version))
         return packages[:50]
 
     def installed(self):
         result = self._run(["xbps-query", "-l"])
         packages = []
         for line in result.stdout.splitlines():
-            fields = line.split()
+            fields = line.split(None, 2)
             if len(fields) >= 2:
-                name, _, version = fields[1].rpartition("-")
-                packages.append(Package(self.name, name or fields[1], "", version, True))
+                name, version = _split_xbps_name_version(fields[1])
+                packages.append(Package(self.name, name, "", version, True))
         return packages
 
     def updates(self):
         result = self._run(["xbps-install", "-Mun"], check=False, timeout=180)
         updates = []
         for line in result.stdout.splitlines():
-            fields = line.split()
+            fields = line.split(None, 2)
             if len(fields) >= 2 and fields[0] in ("[*]", "[ ]"):
-                name, _, version = fields[1].rpartition("-")
+                name, version = _split_xbps_name_version(fields[1])
                 if name:
                     updates.append(Update(self.name, name, "", version))
         return updates
