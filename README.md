@@ -54,6 +54,21 @@ sudo apt install ./dist/pacify_*.deb
 The `.deb` installs the application, a desktop launcher, and its icon. It
 declares `python3-tk` and `pkexec` as runtime dependencies.
 
+## Download installers
+
+The GitHub release includes direct installer files for all supported desktop
+platforms:
+
+- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.0.0_all.deb`)
+- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.0.0-1.noarch.rpm`)
+- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.0.0-1-any.pkg.tar.zst`)
+- Any Linux distribution with Flatpak: `.flatpak` (install with `flatpak install --user ./Pacify.flatpak`)
+- Windows: `.exe`
+- macOS: `.dmg`
+
+Flatpak is a single-file bundle, not a Flathub listing. Flatpak users need the
+Flathub remote configured so the GNOME runtime can be installed.
+
 ## Windows and macOS builds
 
 The Windows executable and macOS disk image are built automatically through
