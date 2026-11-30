@@ -52,6 +52,7 @@ class PacifyApp:
         self.results = queue.Queue()
         self.busy = False
         self._icon_images = {}
+        self._screenshot_images = {}
         self.selected_page = "Discover"
         self.colors = self._load_theme()
         self._configure_root()
@@ -496,7 +497,7 @@ class PacifyApp:
         """Use an installed desktop icon when one is available; keep a monogram fallback."""
         if icon_url and icon_url.startswith("file://"):
             try:
-                local_path = Path(urllib.parse.urlparse(icon_url).path)
+                local_path = Path(urllib.parse.unquote(urllib.parse.urlparse(icon_url).path))
                 image = tk.PhotoImage(file=str(local_path))
                 if image.width() and image.height():
                     self._icon_images[str(local_path)] = image
@@ -595,8 +596,25 @@ class PacifyApp:
             self._add_card("License", package.license, "License reported by the source")
         if package.screenshots:
             self._add_section("Screenshots", len(package.screenshots))
-            for screenshot in package.screenshots:
-                self._add_card("Screenshot", screenshot, "Screenshot supplied by the package source")
+            for index, screenshot in enumerate(package.screenshots):
+                if screenshot.startswith("file://"):
+                    try:
+                        image_path = Path(urllib.parse.unquote(urllib.parse.urlparse(screenshot).path))
+                        image = tk.PhotoImage(file=str(image_path))
+                        scale = max(1, (image.width() + 699) // 700)
+                        if scale > 1:
+                            image = image.subsample(scale, scale)
+                        self._screenshot_images[f"{package.name}-{index}"] = image
+                        tk.Label(
+                            self.card_container,
+                            image=image,
+                            bg=self.colors["surface"],
+                            anchor="w",
+                        ).pack(fill="x", pady=6)
+                    except (tk.TclError, OSError, ValueError):
+                        self._add_card("Screenshot", screenshot, "Screenshot supplied by the package source")
+                else:
+                    self._add_card("Screenshot", screenshot, "Screenshot supplied by the package source")
         else:
             self._add_empty("No screenshots are provided by this package source.")
         if package.reviews:
