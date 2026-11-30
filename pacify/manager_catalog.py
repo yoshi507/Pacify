@@ -83,7 +83,7 @@ def validate_definition(item):
         for argument in argv:
             if not isinstance(argument, str) or len(argument) > 300:
                 raise ValueError(f"Invalid argument in {name} command.")
-            if any(char in argument for char in ("\\n", "\\r", ";", "|", "&", "`", "$", ">", "<")):
+            if any(char in argument for char in ("\n", "\r", ";", "|", "&", "`", "$", ">", "<")):
                 raise ValueError(f"Unsafe shell-like syntax in {name} command.")
             scrubbed = argument
             for placeholder in allowed_placeholders:
