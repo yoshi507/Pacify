@@ -7,6 +7,7 @@ on metadata availability.
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import urllib.error
 import urllib.parse
@@ -92,6 +93,8 @@ def _appstream_local(package):
                     icon_url = (icon.text or "").strip()
                     if icon.get("type") == "local" and icon_url and Path(icon_url).is_file():
                         icon_url = Path(icon_url).as_uri()
+                    elif icon_url.startswith("https://"):
+                        icon_url = _cache_icon(icon_url)
                 return {
                     "description": _text(component, "description") or _text(component, "summary"),
                     "homepage": next(
@@ -108,6 +111,29 @@ def _appstream_local(package):
     return {}
 
 
+def _cache_icon(url):
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return ""
+    raw = _get(url, "image/*")
+    if not raw or len(raw) > 2 * 1024 * 1024:
+        return ""
+    if raw.startswith(bytes.fromhex("89504e470d0a1a0a")):
+        suffix = ".png"
+    elif raw[:6] in (b"GIF87a", b"GIF89a"):
+        suffix = ".gif"
+    else:
+        return ""
+    folder = Path.home() / ".cache" / "pacify" / "icons"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / (hashlib.sha256(url.encode("utf-8")).hexdigest() + suffix)
+        if not target.exists():
+            target.write_bytes(raw)
+        return target.as_uri()
+    except OSError:
+        return ""
+
+
 def _brew(package):
     token = package.source or package.name
     token = token.rsplit("/", 1)[-1]
@@ -121,11 +147,12 @@ def _brew(package):
             item = json.loads(raw)
         except (ValueError, TypeError):
             continue
+        icon = item.get("icon", {}).get("url", "") if isinstance(item.get("icon"), dict) else ""
         return {
             "description": item.get("desc") or item.get("name", ""),
             "homepage": item.get("homepage", ""),
             "license": item.get("license") or "",
-            "icon_url": item.get("icon", {}).get("url", "") if isinstance(item.get("icon"), dict) else "",
+            "icon_url": _cache_icon(icon),
         }
     return {}
 
@@ -165,6 +192,37 @@ def _pypi(package):
             "description": info.get("summary") or "",
             "homepage": homepage,
             "license": info.get("license") or "",
+        }
+    except (ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _flatpak(package):
+    app_id = package.source or package.name
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", app_id):
+        return {}
+    raw = _get("https://flathub.org/api/v2/appstream/" + urllib.parse.quote(app_id, safe=""))
+    if not raw:
+        return {}
+    try:
+        item = json.loads(raw)
+        screenshots = []
+        for screenshot in item.get("screenshots") or []:
+            if isinstance(screenshot, dict):
+                images = screenshot.get("images") or screenshot.get("image") or []
+                if isinstance(images, str):
+                    images = [images]
+                screenshots.extend(
+                    image for image in images
+                    if isinstance(image, str) and image.startswith("https://")
+                )
+        icon = item.get("icon", "")
+        return {
+            "description": item.get("description") or item.get("summary") or "",
+            "homepage": item.get("homepage") or "",
+            "license": item.get("project_license") or item.get("license") or "",
+            "icon_url": _cache_icon(icon),
+            "screenshots": tuple(screenshots[:8]),
         }
     except (ValueError, TypeError, AttributeError):
         return {}
@@ -222,6 +280,7 @@ def lookup_metadata(package, manager=None):
     name = (getattr(manager, "name", None) or package.manager).casefold()
     providers = {
         "homebrew": _brew,
+        "flatpak": _flatpak,
         "npm": _npm,
         "python 3": _pypi,
         "pypi": _pypi,
