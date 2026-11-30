@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import replace
 import queue
 import threading
@@ -384,6 +385,7 @@ class PacifyApp:
             height=1,
         )
         icon.pack(side="left", padx=(14, 0), pady=12)
+        self._apply_package_icon(icon, candidates[0].name)
         details = tk.Frame(card, bg=self.colors["surface"])
         details.pack(side="left", fill="both", expand=True, padx=15, pady=12)
         package = candidates[0]
@@ -465,6 +467,62 @@ class PacifyApp:
         ).pack(side="right", padx=(4, 0), pady=12)
         source_text.trace_add("write", display_selected)
         display_selected()
+
+    def _apply_package_icon(self, label, name):
+        """Use an installed desktop icon when one is available; keep a monogram fallback."""
+        slug = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
+        icon_names = {slug, slug.replace("-", ""), name.casefold()}
+        roots = [
+            Path.home() / ".local/share/icons",
+            Path.home() / ".local/share/pixmaps",
+            Path("/usr/share/icons"),
+            Path("/usr/share/pixmaps"),
+            Path("/var/lib/flatpak/exports/share/icons"),
+        ]
+        candidates = []
+        for root in roots:
+            if not root.exists():
+                continue
+            for icon_name in icon_names:
+                candidates.extend(root.glob(f"**/apps/{icon_name}.png"))
+                candidates.extend(root.glob(f"{icon_name}.png"))
+        # Desktop launchers often use a vendor-specific icon name rather than
+        # the package name, so resolve matching installed launchers as well.
+        desktop_roots = [
+            Path.home() / ".local/share/applications",
+            Path("/usr/share/applications"),
+            Path("/var/lib/flatpak/exports/share/applications"),
+        ]
+        for root in desktop_roots:
+            if not root.exists():
+                continue
+            for desktop in root.glob("*.desktop"):
+                try:
+                    content = desktop.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if any(
+                    line.startswith("Name=")
+                    and re.sub(r"[^a-z0-9]+", "-", line[5:].strip().casefold()).strip("-") == slug
+                    for line in content.splitlines()
+                ):
+                    icon_name = next(
+                        (line[5:].strip() for line in content.splitlines()
+                         if line.startswith("Icon=")),
+                        "",
+                    )
+                    if icon_name:
+                        for icon_root in roots:
+                            candidates.extend(icon_root.glob(f"**/{icon_name}.png"))
+        for path in candidates:
+            try:
+                image = tk.PhotoImage(file=str(path))
+                if image.width() and image.height():
+                    self._icon_images[str(path)] = image
+                    label.configure(image=image, text="", width=48, height=48)
+                    return
+            except (tk.TclError, OSError):
+                continue
 
     def _show_package_details(self, package, manager=None):
         for child in self.page.winfo_children():
@@ -886,6 +944,10 @@ class PacifyApp:
             height=1,
         )
         icon.pack(side="left", padx=(14, 0), pady=12)
+        if package is not None:
+            self._apply_package_icon(icon, package.name)
+        else:
+            self._apply_package_icon(icon, title)
         details = tk.Frame(card, bg=self.colors["surface"])
         details.pack(side="left", fill="both", expand=True, padx=15, pady=12)
         name_link = tk.Label(
