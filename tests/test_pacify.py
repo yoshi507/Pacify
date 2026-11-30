@@ -127,7 +127,7 @@ class DistributionTests(unittest.TestCase):
 
     def test_homebrew_is_universal_but_not_available_without_its_binary(self):
         manager = BrewManager(Distribution("linuxmint", ("ubuntu", "debian"), "Linux Mint"))
-        with patch("pacify.managers.base.executable", return_value=None):
+        with patch.object(BrewManager, "brew", new_callable=PropertyMock, return_value=None):
             self.assertTrue(manager.compatible)
             self.assertFalse(manager.available)
 
