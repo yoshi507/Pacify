@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
 from .managers import create_managers
+from .model import Package
 from .os_release import current_distribution
 from .setup import can_setup, setup_manager
 
@@ -859,6 +860,8 @@ class PacifyApp:
                     "Update available",
                     "Update",
                     lambda item=update, source=manager: self._update_item(source, item),
+                    package=Package(manager.name, update.name, version=update.current_version, installed=True),
+                    manager=manager,
                 )
         if (
             "AppImage" in self.manager_by_name
