@@ -439,3 +439,81 @@ class AppImageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GenericManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.distribution = Distribution("ubuntu", ("debian",), "Ubuntu")
+        self.definition = {
+            "name": "ExamplePM",
+            "command": "examplepm",
+            "platforms": ["linux"],
+            "families": ["debian"],
+            "commands": {
+                "search": {
+                    "argv": ["examplepm", "search", "{query}"],
+                    "columns": {"name": 0, "version": 1, "description": 2},
+                },
+                "installed": {
+                    "argv": ["examplepm", "list"],
+                    "columns": {"name": 0, "version": 1},
+                },
+                "install": {"argv": ["examplepm", "install", "{name}"], "privileged": True},
+                "remove": {"argv": ["examplepm", "remove", "{name}"], "privileged": True},
+                "updates": {
+                    "argv": ["examplepm", "updates"],
+                    "columns": {"name": 0, "version": 1, "description": 2},
+                },
+            },
+        }
+
+    def test_generic_manager_parses_search_and_installed_rows(self):
+        from pacify.managers.generic import GenericManager
+
+        manager = GenericManager(self.distribution, self.definition)
+        manager._run = lambda argv, **_kwargs: SimpleNamespace(
+            stdout=("editor\\t2.0\\tA text editor\\n" if argv[1] == "search"
+                    else "editor\\t1.0\\n"),
+            stderr="",
+            returncode=0,
+        )
+        found = manager.search("editor")
+        installed = manager.installed()
+        self.assertEqual((found[0].name, found[0].version, found[0].description),
+                         ("editor", "2.0", "A text editor"))
+        self.assertTrue(installed[0].installed)
+        self.assertEqual(installed[0].version, "1.0")
+
+    def test_generic_manager_uses_argument_arrays_and_privilege_metadata(self):
+        from pacify.managers.generic import GenericManager
+
+        manager = GenericManager(self.distribution, self.definition)
+        captured = {}
+        manager._run = lambda argv, **kwargs: captured.update(argv=argv, kwargs=kwargs)
+        manager.install("safe-package")
+        self.assertEqual(captured["argv"], ["examplepm", "install", "safe-package"])
+        self.assertTrue(captured["kwargs"]["privileged"])
+        with self.assertRaises(ValueError):
+            manager.install("--help")
+
+    def test_catalog_rejects_shell_syntax_and_unknown_placeholders(self):
+        from pacify.manager_catalog import validate_catalog
+
+        invalid = json.loads(json.dumps(self.definition))
+        invalid["commands"]["install"]["argv"][-1] = "{name}; rm -rf /"
+        with self.assertRaises(ValueError):
+            validate_catalog({"schema": 1, "managers": [invalid]})
+
+        invalid = json.loads(json.dumps(self.definition))
+        invalid["commands"]["install"]["argv"][-1] = "{arbitrary}"
+        with self.assertRaises(ValueError):
+            validate_catalog({"schema": 1, "managers": [invalid]})
+
+    def test_catalog_accepts_valid_definition_and_rejects_duplicate_names(self):
+        from pacify.manager_catalog import validate_catalog
+
+        self.assertEqual(
+            len(validate_catalog({"schema": 1, "managers": [self.definition]})), 1
+        )
+        with self.assertRaises(ValueError):
+            validate_catalog({"schema": 1, "managers": [self.definition, self.definition]})
