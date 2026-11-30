@@ -314,13 +314,17 @@ class JavaScriptAndPythonPackageTests(unittest.TestCase):
             def fake_run(argv, **_kwargs):
                 if len(argv) >= 4 and argv[1:4] == ["-m", "venv", str(argv[-1])]:
                     env = Path(argv[-1])
-                    (env / "bin").mkdir(parents=True, exist_ok=True)
-                    (env / "bin" / "python").touch()
-                    (env / "bin" / "python").chmod(0o755)
-                    (env / "bin" / "pip").touch()
-                    (env / "bin" / "pip").chmod(0o755)
-                    (env / "bin" / "example-tool").write_text("#!/bin/sh\n", encoding="utf-8")
-                    (env / "bin" / "example-tool").chmod(0o755)
+                    scripts = env / manager.scripts_directory
+                    scripts.mkdir(parents=True, exist_ok=True)
+                    python_file = scripts / manager.venv_python
+                    python_file.touch()
+                    python_file.chmod(0o755)
+                    pip_file = scripts / ("pip.exe" if sys.platform.startswith("win") else "pip")
+                    pip_file.touch()
+                    pip_file.chmod(0o755)
+                    entry_point = scripts / ("example-tool.exe" if sys.platform.startswith("win") else "example-tool")
+                    entry_point.write_text("#!/bin/sh\\n", encoding="utf-8")
+                    entry_point.chmod(0o755)
                     return SimpleNamespace(stdout="", stderr="", returncode=0)
                 if argv[-2:] == ["list", "--format=json"]:
                     return SimpleNamespace(
@@ -336,7 +340,7 @@ class JavaScriptAndPythonPackageTests(unittest.TestCase):
                 link = bin_directory / "example-tool"
                 self.assertEqual(installed.version, "2.0")
                 self.assertTrue(env_path.is_dir())
-                self.assertTrue(link.is_symlink())
+                self.assertTrue(link.is_file())\n                if not sys.platform.startswith("win"):\n                    self.assertTrue(link.is_symlink())
                 self.assertEqual(manager.installed()[0].name, "example-tool")
 
                 manager.remove("example-tool")
