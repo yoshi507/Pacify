@@ -1,5 +1,7 @@
 import json
 from dataclasses import replace
+import base64
+import urllib.request
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -47,6 +49,7 @@ class PacifyApp:
         self.manager_by_name = {manager.name: manager for manager in self.managers}
         self.results = queue.Queue()
         self.busy = False
+        self._icon_images = {}
         self.selected_page = "Discover"
         self.colors = self._load_theme()
         self._configure_root()
@@ -250,6 +253,38 @@ class PacifyApp:
             anchor="w",
         ).pack(fill="x", pady=(0, 10))
         self._scrollable_cards(self.page)
+        self._show_discover_home()
+
+    RECOMMENDED_APPS = {
+        "Popular": ["Firefox", "Spotify", "VLC", "Discord", "Visual Studio Code"],
+        "Productivity": ["LibreOffice", "Obsidian", "Thunderbird", "GIMP"],
+        "Development": ["Visual Studio Code", "Git", "Docker", "Node.js"],
+        "Media": ["VLC", "Spotify", "Audacity", "OBS Studio"],
+        "Utilities": ["7-Zip", "KeePassXC", "LocalSend", "qBittorrent"],
+    }
+
+    def _show_discover_home(self):
+        self._clear_cards()
+        self._add_section("Recommended apps", 0)
+        for category, names in self.RECOMMENDED_APPS.items():
+            self._add_section(category, 0)
+            for name in names:
+                self._add_card(
+                    name,
+                    "Recommended",
+                    "Search enabled package sources for this application.",
+                    "Find",
+                    lambda app=name: self._search_recommended(app),
+                )
+        self._add_empty(
+            "Browse by category above, or search for any package. Recommendations are "
+            "shortcuts to live package-manager search results, not a claim that every app "
+            "is available on every system."
+        )
+
+    def _search_recommended(self, name):
+        self.search_text.set(name)
+        self.search()
 
     def search(self):
         query = self.search_text.get().strip()
@@ -354,14 +389,21 @@ class PacifyApp:
         details = tk.Frame(card, bg=self.colors["surface"])
         details.pack(side="left", fill="both", expand=True, padx=15, pady=12)
         package = candidates[0]
-        tk.Label(
+        name_link = tk.Label(
             details,
             text=package.name,
             bg=self.colors["surface"],
-            fg=self.colors["foreground"],
-            font=("TkDefaultFont", 11, "bold"),
+            fg=self.colors["accent"],
+            font=("TkDefaultFont", 11, "bold", "underline"),
             anchor="w",
-        ).pack(fill="x")
+            cursor="hand2",
+        )
+        name_link.pack(fill="x")
+        name_link.bind(
+            "<Button-1>",
+            lambda _event, item=package, source=self.manager_by_name.get(package.manager):
+                self._show_package_details(item, source),
+        )
         source_text = tk.StringVar()
         subtitle = tk.Label(
             details,
@@ -425,6 +467,46 @@ class PacifyApp:
         ).pack(side="right", padx=(4, 0), pady=12)
         source_text.trace_add("write", display_selected)
         display_selected()
+
+    def _show_package_details(self, package, manager=None):
+        for child in self.page.winfo_children():
+            child.destroy()
+        self.page_title.configure(text=package.name)
+        ttk.Button(
+            self.page, text="← Back",
+            command=lambda: self.show_page("Discover" if not package.installed else "Installed"),
+        ).pack(anchor="w", pady=(4, 12))
+        self._scrollable_cards(self.page)
+        self._add_section(package.name, 0)
+        self._add_card(
+            package.name,
+            f"{package.manager}  ·  {package.version or 'Version not provided'}",
+            package.description or "No description was provided by this package source.",
+            "Remove" if package.installed else "Install",
+            lambda: self._remove_item(manager, package)
+            if package.installed and manager
+            else self._install_item(manager, package) if manager else None,
+        )
+        if package.homepage:
+            self._add_card("Website", package.homepage, "Project homepage")
+        if package.license:
+            self._add_card("License", package.license, "License reported by the source")
+        if package.screenshots:
+            self._add_section("Screenshots", len(package.screenshots))
+            for screenshot in package.screenshots:
+                self._add_card("Screenshot", screenshot, "Screenshot supplied by the package source")
+        else:
+            self._add_empty("No screenshots are provided by this package source.")
+        if package.reviews:
+            self._add_section("Reviews", len(package.reviews))
+            for review in package.reviews:
+                self._add_card("Review", str(review), "Review supplied by the package source")
+        else:
+            self._add_empty("No review data is provided by this package source.")
+        self._add_empty(
+            "Details are limited to information exposed by the selected package source. "
+            "Pacify does not invent ratings, reviews or screenshots."
+        )
 
     def _install_item(self, manager, package):
         if not manager.ready:
@@ -805,14 +887,21 @@ class PacifyApp:
         icon.pack(side="left", padx=(14, 0), pady=12)
         details = tk.Frame(card, bg=self.colors["surface"])
         details.pack(side="left", fill="both", expand=True, padx=15, pady=12)
-        tk.Label(
+        name_link = tk.Label(
             details,
             text=title,
             bg=self.colors["surface"],
-            fg=self.colors["foreground"],
-            font=("TkDefaultFont", 11, "bold"),
+            fg=self.colors["accent"],
+            font=("TkDefaultFont", 11, "bold", "underline"),
             anchor="w",
-        ).pack(fill="x")
+            cursor="hand2",
+        )
+        name_link.pack(fill="x")
+        name_link.bind(
+            "<Button-1>",
+            lambda _event, item=package, source=manager:
+                self._show_package_details(item, source),
+        ) if "package" in locals() and "manager" in locals() else None
         tk.Label(
             details,
             text=subtitle,
