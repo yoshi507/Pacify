@@ -1,8 +1,4 @@
-"""Built-in and remotely refreshed package-manager definitions.
-
-Remote definitions are JSON data, never Python code. Commands are executed as
-argument arrays (never through a shell) and are validated before use.
-"""
+"""Validated, remotely refreshed package-manager definitions."""
 import json
 import os
 import time
@@ -18,6 +14,32 @@ CATALOG_VERSION = 1
 CACHE_MAX_AGE = 7 * 24 * 60 * 60
 MAX_CATALOG_BYTES = 512 * 1024
 ALLOWED_PLATFORMS = {"linux", "macos", "windows"}
+
+# Kept in Python so frozen installers retain essential definitions offline.
+BUILTIN_DEFINITIONS = [
+    {
+        "name": "OPKG",
+        "command": "opkg",
+        "platforms": ["linux"],
+        "families": ["openwrt"],
+        "commands": {
+            "search": {
+                "argv": ["opkg", "list", "{query}"],
+                "columns": {"delimiter": " - ", "name": 0, "version": 1, "description": 2},
+                "timeout": 120,
+            },
+            "installed": {
+                "argv": ["opkg", "list-installed"],
+                "columns": {"delimiter": " - ", "name": 0, "version": 1, "description": 2},
+                "timeout": 120,
+            },
+            "install": {"argv": ["opkg", "install", "{name}"], "privileged": True, "timeout": 1800},
+            "remove": {"argv": ["opkg", "remove", "{name}"], "privileged": True, "timeout": 1800},
+            "update": {"argv": ["opkg", "install", "{name}"], "privileged": True, "timeout": 1800},
+            "update_all": {"argv": ["opkg", "upgrade"], "privileged": True, "timeout": 3600},
+        },
+    }
+]
 
 
 def _cache_path():
@@ -61,7 +83,7 @@ def validate_definition(item):
         for argument in argv:
             if not isinstance(argument, str) or len(argument) > 300:
                 raise ValueError(f"Invalid argument in {name} command.")
-            if any(char in argument for char in ("\n", "\r", ";", "|", "&", "`", "$", ">", "<")):
+            if any(char in argument for char in ("\\n", "\\r", ";", "|", "&", "`", "$", ">", "<")):
                 raise ValueError(f"Unsafe shell-like syntax in {name} command.")
             scrubbed = argument
             for placeholder in allowed_placeholders:
@@ -71,7 +93,9 @@ def validate_definition(item):
         for flag in ("privileged", "check"):
             if flag in spec and not isinstance(spec[flag], bool):
                 raise ValueError(f"Invalid {flag} setting for {name} {operation}.")
-        if "timeout" in spec and (not isinstance(spec["timeout"], int) or not 1 <= spec["timeout"] <= 3600):
+        if "timeout" in spec and (
+            not isinstance(spec["timeout"], int) or not 1 <= spec["timeout"] <= 3600
+        ):
             raise ValueError(f"Invalid timeout for {name} {operation}.")
         if operation in {"search", "installed", "updates"}:
             columns = spec.get("columns", {})
@@ -101,14 +125,22 @@ def validate_catalog(payload):
     return validated
 
 
+def _merge_definitions(base, updates):
+    merged = {item["name"].casefold(): item for item in base}
+    merged.update({item["name"].casefold(): item for item in updates})
+    return list(merged.values())
+
+
 def load_definitions(refresh=True):
-    """Load cached definitions, refreshing from Pacify's fixed HTTPS catalogue."""
+    """Load built-ins and cached definitions, then refresh from fixed HTTPS URL."""
+    definitions = validate_catalog(
+        {"schema": CATALOG_VERSION, "managers": BUILTIN_DEFINITIONS}
+    )
     path = _cache_path()
-    definitions = []
     cache_is_fresh = False
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        definitions = validate_catalog(payload)
+        cached = validate_catalog(json.loads(path.read_text(encoding="utf-8")))
+        definitions = _merge_definitions(definitions, cached)
         cache_is_fresh = time.time() - path.stat().st_mtime < CACHE_MAX_AGE
     except (OSError, ValueError, json.JSONDecodeError):
         pass
@@ -123,12 +155,13 @@ def load_definitions(refresh=True):
             if len(raw) > MAX_CATALOG_BYTES:
                 raise ValueError("Manager catalogue is too large.")
             payload = json.loads(raw.decode("utf-8"))
-            definitions = validate_catalog(payload)
+            remote = validate_catalog(payload)
+            definitions = _merge_definitions(definitions, remote)
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
             temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             temporary.replace(path)
         except (OSError, ValueError, UnicodeError, json.JSONDecodeError, urllib.error.URLError):
-            # Keep using the last validated cache or bundled definitions.
+            # Offline startup continues with built-in and cached definitions.
             pass
     return definitions
