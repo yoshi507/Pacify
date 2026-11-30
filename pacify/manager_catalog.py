@@ -62,7 +62,7 @@ def validate_definition(item):
         raise ValueError("Invalid manager name.")
     if not isinstance(command, str) or not command or not command.replace("-", "").replace("_", "").isalnum():
         raise ValueError(f"Invalid executable for {name}.")
-    if not isinstance(platforms, list) or not platforms or not set(platforms) <= ALLOWED_PLATFORMS:
+    if not isinstance(platforms, list) or not platforms or not all(isinstance(x, str) for x in platforms) or not set(platforms) <= ALLOWED_PLATFORMS:
         raise ValueError(f"Invalid platforms for {name}.")
     if not isinstance(families, list) or not all(isinstance(x, str) and x for x in families):
         raise ValueError(f"Invalid distribution families for {name}.")
@@ -100,10 +100,12 @@ def validate_definition(item):
         if operation in {"search", "installed", "updates"}:
             columns = spec.get("columns", {})
             if not isinstance(columns, dict) or not all(
-                key in columns and isinstance(columns[key], int) and columns[key] >= 0
+                key in columns and isinstance(columns[key], int) and not isinstance(columns[key], bool) and columns[key] >= 0
                 for key in ("name",)
             ):
                 raise ValueError(f"{name} {operation} needs a name column.")
+            if "delimiter" in columns and (not isinstance(columns["delimiter"], str) or not columns["delimiter"] or len(columns["delimiter"]) > 8):
+                raise ValueError(f"Invalid delimiter for {name} {operation}.")
     return item
 
 
@@ -142,7 +144,7 @@ def load_definitions(refresh=True):
         cached = validate_catalog(json.loads(path.read_text(encoding="utf-8")))
         definitions = _merge_definitions(definitions, cached)
         cache_is_fresh = time.time() - path.stat().st_mtime < CACHE_MAX_AGE
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass
 
     if refresh and not cache_is_fresh:
@@ -161,7 +163,7 @@ def load_definitions(refresh=True):
             temporary = path.with_suffix(".tmp")
             temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             temporary.replace(path)
-        except (OSError, ValueError, UnicodeError, json.JSONDecodeError, urllib.error.URLError):
+        except (OSError, ValueError, TypeError, UnicodeError, json.JSONDecodeError, urllib.error.URLError):
             # Offline startup continues with built-in and cached definitions.
             pass
     return definitions
