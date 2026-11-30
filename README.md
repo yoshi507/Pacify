@@ -88,7 +88,8 @@ include Tk).
 ## Supported operations and limitations
 
 APT, Pacman, DNF, Zypper, Flatpak, Snap, Nix, Homebrew, MacPorts, winget,
-Chocolatey, Scoop, npm, and Python 3 have dedicated adapters. Manager support
+Chocolatey, Scoop, npm, and Python 3 have dedicated adapters. OPKG is supported
+through the dynamic catalogue on OpenWrt. Manager support
 is shown only on compatible operating systems and when its command is
 available. Search, installed-package listing, installation/removal, and update
 checks use each manager's command-line interface.
