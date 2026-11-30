@@ -146,12 +146,20 @@ class WingetManager(PackageManager):
         # winget has no JSON output, so this parses its text table.
         # (Name kept so existing call sites don't change.)
         result = self._run(["winget", *args], check=False, timeout=180)
-        text = result.stdout or ""
-        rows = self._parse_table(text)
+        output = result.stdout or ""
+        rows = []
+        # Prefer structured output when a WinGet version/source provides it;
+        # otherwise parse the normal human-readable CLI table.
+        try:
+            import json
+            payload = json.loads(output)
+            rows = self._items(payload)
+        except (ValueError, TypeError):
+            rows = self._parse_table(output)
         code = (result.returncode or 0) & 0xFFFFFFFF
         if result.returncode and not rows and code not in self.NO_RESULTS:
             raise CommandError(
-                self._tail(text, result.stderr), result.returncode, result.stderr
+                self._tail(output, result.stderr), result.returncode, result.stderr
             )
         return rows
 
@@ -166,6 +174,8 @@ class WingetManager(PackageManager):
 
     @staticmethod
     def _parse_table(text):
+        # Strip ANSI colour/control sequences and keep the final progress redraw.
+        text = re.sub(r"\x1b\\[[0-?]*[ -/]*[@-~]", "", text)
         lines = [line.split("\r")[-1].rstrip() for line in text.splitlines()]
         for i in range(1, len(lines)):
             rule = lines[i].strip()
@@ -190,6 +200,8 @@ class WingetManager(PackageManager):
     def _items(data):
         if isinstance(data, list):
             return [item for item in data if isinstance(item, dict)]
+        if not isinstance(data, dict):
+            return []
         for key in ("Data", "data", "Packages", "packages"):
             items = data.get(key)
             if isinstance(items, list):
