@@ -526,12 +526,13 @@ class PacifyApp:
                 continue
 
     def _show_package_details(self, package, manager=None):
+        return_page = self.selected_page
         for child in self.page.winfo_children():
             child.destroy()
         self.page_title.configure(text=package.name)
         ttk.Button(
             self.page, text="← Back",
-            command=lambda: self.show_page("Discover" if not package.installed else "Installed"),
+            command=lambda: self.show_page(return_page),
         ).pack(anchor="w", pady=(4, 12))
         self._scrollable_cards(self.page)
         self._add_section(package.name, 0)
