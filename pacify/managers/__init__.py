@@ -40,7 +40,7 @@ MANAGER_TYPES = (
 )
 
 
-def create_managers(distribution, refresh_catalog=True):
+def create_managers(distribution, refresh_catalog=False):
     """Create built-in adapters and any compatible catalogue-defined managers."""
     managers = [manager(distribution) for manager in MANAGER_TYPES]
     known = {manager.name.casefold() for manager in managers}
