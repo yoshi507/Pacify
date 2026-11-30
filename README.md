@@ -130,10 +130,10 @@ Pacify repository; adding support for a manager still requires a tested
 definition or a dedicated adapter when its output is too unusual for the
 generic tab-separated parser.
 
-The catalogue currently starts empty: existing built-in managers continue to
-use their dedicated, tested adapters. This infrastructure makes it possible to
-add further managers centrally, but it does not magically infer an unknown
-manager's command syntax or guarantee support for every package manager.
+The catalogue currently includes OPKG for OpenWrt. Existing built-in managers
+continue to use their dedicated, tested adapters. More managers can be added
+centrally as their command formats are verified; this does not magically infer
+an unknown manager's command syntax or guarantee support for every package manager.
 
 ## Tests
 
