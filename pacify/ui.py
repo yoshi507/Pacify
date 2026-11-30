@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import __version__
 from .managers import create_managers
 from .model import Package
+from .metadata import lookup_metadata
 from .os_release import current_distribution
 from .setup import can_setup, setup_manager
 
@@ -526,6 +527,17 @@ class PacifyApp:
                 continue
 
     def _show_package_details(self, package, manager=None):
+        # Metadata lookup runs off the Tk thread and is best-effort. Installing
+        # and removing packages never waits for an external metadata provider.
+        self._run_job(
+            f"Loading details for {package.name}…",
+            lambda: lookup_metadata(package, manager),
+            lambda metadata: self._render_package_details(
+                replace(package, **metadata), manager
+            ),
+        )
+
+    def _render_package_details(self, package, manager=None):
         return_page = self.selected_page
         for child in self.page.winfo_children():
             child.destroy()
