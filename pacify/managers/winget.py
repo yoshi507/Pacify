@@ -1,4 +1,3 @@
-import json
 import re
 
 from ..model import Package, Update
@@ -12,6 +11,7 @@ class WingetManager(PackageManager):
     universal = True
     platforms = ("windows",)
     package_name = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+    NO_RESULTS = {0x8A150014, 0x8A15002B}  # no matches / no upgrades
 
     def search(self, query):
         data = self._json_command(
@@ -22,8 +22,6 @@ class WingetManager(PackageManager):
             "winget",
             "--accept-source-agreements",
             "--disable-interactivity",
-            "--output",
-            "json",
         )
         packages = []
         for item in self._items(data):
@@ -48,8 +46,6 @@ class WingetManager(PackageManager):
             "list",
             "--accept-source-agreements",
             "--disable-interactivity",
-            "--output",
-            "json",
         )
         packages = []
         for item in self._items(data):
@@ -74,15 +70,13 @@ class WingetManager(PackageManager):
             "upgrade",
             "--accept-source-agreements",
             "--disable-interactivity",
-            "--output",
-            "json",
         )
         return [
             Update(
                 self.name,
                 identifier,
-                self._field(item, "InstalledVersion", "CurrentVersion"),
-                self._field(item, "AvailableVersion", "Version"),
+                self._field(item, "Version", "InstalledVersion", "CurrentVersion"),
+                self._field(item, "Available", "AvailableVersion"),
             )
             for item in self._items(data)
             if (identifier := self._field(item, "PackageIdentifier", "Id", "id"))
@@ -149,24 +143,48 @@ class WingetManager(PackageManager):
         )
 
     def _json_command(self, *args):
+        # winget has no JSON output, so this parses its text table.
+        # (Name kept so existing call sites don't change.)
         result = self._run(["winget", *args], check=False, timeout=180)
-        if result.returncode:
+        text = result.stdout or ""
+        rows = self._parse_table(text)
+        code = (result.returncode or 0) & 0xFFFFFFFF
+        if result.returncode and not rows and code not in self.NO_RESULTS:
             raise CommandError(
-                result.stderr.strip()
-                or "Windows Package Manager failed; update App Installer/winget and retry.",
-                result.returncode,
-                result.stderr,
+                self._tail(text, result.stderr), result.returncode, result.stderr
             )
-        try:
-            data = json.loads(result.stdout)
-        except ValueError as error:
-            raise CommandError(
-                "winget did not return JSON. Update App Installer to a version "
-                "that supports JSON output."
-            ) from error
-        if not isinstance(data, (dict, list)):
-            raise CommandError("winget returned data in an unsupported format.")
-        return data
+        return rows
+
+    @staticmethod
+    def _tail(text, stderr):
+        lines = [
+            line.strip()
+            for line in f"{stderr or ''}\n{text}".splitlines()
+            if line.strip() and not set(line.strip()) <= set("-\\|/ ")
+        ]
+        return " ".join(lines[-3:]) or "Windows Package Manager failed."
+
+    @staticmethod
+    def _parse_table(text):
+        lines = [line.split("\r")[-1].rstrip() for line in text.splitlines()]
+        for i in range(1, len(lines)):
+            rule = lines[i].strip()
+            if len(rule) >= 3 and set(rule) == {"-"} and lines[i - 1].strip():
+                header = lines[i - 1]
+                break
+        else:
+            return []
+        cols = [(m.start(), m.group()) for m in re.finditer(r"\S+(?: \S+)*", header)]
+        rows = []
+        for line in lines[i + 1:]:
+            if not line.strip():
+                break
+            row = {}
+            for n, (start, title) in enumerate(cols):
+                end = cols[n + 1][0] if n + 1 < len(cols) else None
+                row[title] = line[start:end].strip()
+            rows.append(row)
+        return rows
 
     @staticmethod
     def _items(data):
