@@ -68,8 +68,11 @@ def validate_definition(item):
                 scrubbed = scrubbed.replace(placeholder, "")
             if "{" in scrubbed or "}" in scrubbed:
                 raise ValueError(f"Unsupported placeholder in {name} command.")
-        if bool(spec.get("privileged", False)) not in (True, False):
-            raise ValueError(f"Invalid privilege setting for {name}.")
+        for flag in ("privileged", "check"):
+            if flag in spec and not isinstance(spec[flag], bool):
+                raise ValueError(f"Invalid {flag} setting for {name} {operation}.")
+        if "timeout" in spec and (not isinstance(spec["timeout"], int) or not 1 <= spec["timeout"] <= 3600):
+            raise ValueError(f"Invalid timeout for {name} {operation}.")
         if operation in {"search", "installed", "updates"}:
             columns = spec.get("columns", {})
             if not isinstance(columns, dict) or not all(
