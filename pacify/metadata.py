@@ -1,0 +1,237 @@
+"""Automatic package metadata enrichment from public registries and AppStream.
+
+No user submissions or Pacify-hosted catalogue are required. Every provider is
+best-effort: missing fields are left empty and package operations never depend
+on metadata availability.
+"""
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from dataclasses import asdict
+
+_USER_AGENT = "Pacify/1.0 (+https://github.com/yoshi507/Pacify)"
+_TIMEOUT = 5
+_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _get(url: str, accept: str = "application/json"):
+    if not url.startswith("https://"):
+        return None
+    request = urllib.request.Request(
+        url, headers={"User-Agent": _USER_AGENT, "Accept": accept}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
+            data = response.read(_MAX_BYTES + 1)
+            if len(data) > _MAX_BYTES:
+                return None
+            return data
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+        return None
+
+
+def _text(element, path):
+    node = element.find(path)
+    if node is None:
+        return ""
+    return " ".join(part.strip() for part in node.itertext() if part.strip())
+
+
+def _appstream_local(package):
+    """Read installed AppStream/metainfo XML without requiring extra libraries."""
+    roots = [
+        Path("/usr/share/metainfo"),
+        Path("/usr/local/share/metainfo"),
+        Path.home() / ".local/share/metainfo",
+        Path("/var/lib/flatpak/app"),
+    ]
+    wanted = {
+        package.name.casefold(),
+        (package.source or "").casefold(),
+        (package.name.rsplit(".", 1)[-1]).casefold(),
+    }
+    checked = 0
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            files = root.rglob("*.metainfo.xml")
+            for path in files:
+                checked += 1
+                if checked > 500:
+                    return {}
+                try:
+                    if path.stat().st_size > _MAX_BYTES:
+                        continue
+                    component = ET.parse(path).getroot()
+                except (OSError, ET.ParseError):
+                    continue
+                ids = {
+                    _text(component, "id").casefold(),
+                    _text(component, "pkgname").casefold(),
+                    path.stem.casefold(),
+                }
+                name = _text(component, "name")
+                if not (wanted & ids or name.casefold() == package.name.casefold()):
+                    continue
+                screenshots = []
+                for screenshot in component.findall("./screenshots/screenshot"):
+                    image = screenshot.find("image")
+                    if image is not None and image.text:
+                        screenshots.append(image.text.strip())
+                icon = component.find("icon")
+                icon_url = ""
+                if icon is not None:
+                    icon_url = (icon.text or "").strip()
+                    if icon.get("type") == "local" and icon_url and Path(icon_url).is_file():
+                        icon_url = Path(icon_url).as_uri()
+                return {
+                    "description": _text(component, "description") or _text(component, "summary"),
+                    "homepage": next(
+                        (link.text.strip() for link in component.findall("url")
+                         if link.get("type") in ("homepage", None) and link.text),
+                        "",
+                    ),
+                    "license": component.get("license") or _text(component, "project_license"),
+                    "icon_url": icon_url if icon_url.startswith("https://") else "",
+                    "screenshots": tuple(screenshots[:8]),
+                }
+        except OSError:
+            continue
+    return {}
+
+
+def _brew(package):
+    token = package.source or package.name
+    token = token.rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z0-9@+._-]+", token):
+        return {}
+    for kind in ("cask", "formula"):
+        raw = _get(f"https://formulae.brew.sh/api/{kind}/{urllib.parse.quote(token, safe='')}.json")
+        if not raw:
+            continue
+        try:
+            item = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        return {
+            "description": item.get("desc") or item.get("name", ""),
+            "homepage": item.get("homepage", ""),
+            "license": item.get("license") or "",
+            "icon_url": item.get("icon", {}).get("url", "") if isinstance(item.get("icon"), dict) else "",
+        }
+    return {}
+
+
+def _npm(package):
+    name = package.source or package.name
+    if not re.fullmatch(r"(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._~-]+", name):
+        return {}
+    raw = _get("https://registry.npmjs.org/" + urllib.parse.quote(name, safe="@/"))
+    if not raw:
+        return {}
+    try:
+        item = json.loads(raw)
+        latest = item.get("dist-tags", {}).get("latest", "")
+        version = item.get("versions", {}).get(latest, {})
+        return {
+            "description": version.get("description") or item.get("description", ""),
+            "homepage": (version.get("homepage") or item.get("homepage") or ""),
+            "license": version.get("license") or "",
+        }
+    except (ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _pypi(package):
+    name = package.source or package.name
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        return {}
+    raw = _get(f"https://pypi.org/pypi/{urllib.parse.quote(name, safe='')}/json")
+    if not raw:
+        return {}
+    try:
+        info = json.loads(raw).get("info", {})
+        project_urls = info.get("project_urls") or {}
+        homepage = info.get("home_page") or next(iter(project_urls.values()), "")
+        return {
+            "description": info.get("summary") or "",
+            "homepage": homepage,
+            "license": info.get("license") or "",
+        }
+    except (ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _winget(package):
+    identifier = package.source or package.name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", identifier):
+        return {}
+    parts = identifier.split(".")
+    if len(parts) < 2:
+        return {}
+    path = "/".join(parts[:2])
+    raw = _get(
+        "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/"
+        + urllib.parse.quote(parts[0], safe="")
+        + "/" + urllib.parse.quote(parts[1], safe=""),
+        "application/vnd.github+json",
+    )
+    if not raw:
+        return {}
+    try:
+        entries = json.loads(raw)
+        versions = [entry["name"] for entry in entries if entry.get("type") == "dir"]
+        if not versions:
+            return {}
+        manifest_path = (
+            f"manifests/{parts[0]}/{parts[1]}/{versions[-1]}/"
+            f"{identifier}.yaml"
+        )
+        manifest = _get(
+            "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/"
+            + urllib.parse.quote(manifest_path, safe="/._-"),
+            "text/plain",
+        )
+        if not manifest:
+            return {}
+        text = manifest.decode("utf-8", "replace")
+        values = {}
+        for key in ("PackageName", "Publisher", "ShortDescription", "PackageUrl", "License"):
+            match = re.search(r"^" + key + r":\s*['\"]?(.*?)['\"]?\s*$", text, re.M)
+            if match:
+                values[key] = match.group(1)
+        return {
+            "description": values.get("ShortDescription", ""),
+            "homepage": values.get("PackageUrl", ""),
+            "license": values.get("License", ""),
+        }
+    except (ValueError, TypeError, KeyError):
+        return {}
+
+
+def lookup_metadata(package, manager=None):
+    """Return metadata fields discovered automatically; safe to call in a worker."""
+    name = (getattr(manager, "name", None) or package.manager).casefold()
+    providers = {
+        "homebrew": _brew,
+        "npm": _npm,
+        "python 3": _pypi,
+        "pypi": _pypi,
+        "winget": _winget,
+    }
+    result = {}
+    # AppStream is a shared Linux metadata standard, not tied to one manager.
+    if getattr(getattr(manager, "distribution", None), "platform", "") == "linux":
+        result.update(_appstream_local(package))
+    provider = providers.get(name)
+    if provider:
+        result.update({key: value for key, value in provider(package).items() if value})
+    return result
