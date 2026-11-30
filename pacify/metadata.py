@@ -15,7 +15,6 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from dataclasses import asdict
 
 _USER_AGENT = "Pacify/1.0 (+https://github.com/yoshi507/Pacify)"
 _TIMEOUT = 5
@@ -63,7 +62,7 @@ def _appstream_local(package):
         if not root.exists():
             continue
         try:
-            files = root.rglob("*.metainfo.xml")
+            files = (path for pattern in ("*.metainfo.xml", "*.xml") for path in root.rglob(pattern))
             for path in files:
                 checked += 1
                 if checked > 500:
@@ -103,7 +102,7 @@ def _appstream_local(package):
                         "",
                     ),
                     "license": component.get("license") or _text(component, "project_license"),
-                    "icon_url": icon_url if icon_url.startswith("https://") else "",
+                    "icon_url": icon_url if icon_url.startswith(("https://", "file://")) else "",
                     "screenshots": tuple(screenshots[:8]),
                 }
         except OSError:
