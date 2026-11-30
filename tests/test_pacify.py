@@ -437,10 +437,6 @@ class AppImageTests(unittest.TestCase):
                 AppImageStore(home).install_file(source)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GenericManagerTests(unittest.TestCase):
     def setUp(self):
         self.distribution = Distribution("ubuntu", ("debian",), "Ubuntu")
@@ -537,3 +533,7 @@ class GenericManagerTests(unittest.TestCase):
 
         names = {item["name"] for item in load_definitions(refresh=False)}
         self.assertIn("OPKG", names)
+
+
+if __name__ == "__main__":
+    unittest.main()
