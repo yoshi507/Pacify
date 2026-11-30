@@ -32,8 +32,7 @@ class GenericManager(PackageManager):
 
     @staticmethod
     def _records(output, columns):
-        delimiter = columns.get("delimiter", "\\t")
-        delimiter = "\\t" if delimiter == "\\t" else delimiter
+        delimiter = columns.get("delimiter", "\t")
         for line in output.splitlines():
             if not line.strip():
                 continue
