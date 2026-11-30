@@ -203,6 +203,24 @@ class WingetTests(unittest.TestCase):
         self.assertEqual(packages[0].source, "Vendor.Sample")
         self.assertEqual(manager.package_identifier(packages[0]), "Vendor.Sample")
 
+    def test_search_parses_normal_winget_table_output(self):
+        manager = WingetManager(Distribution("windows", (), "Windows", "windows"))
+        manager._run = lambda *_args, **_kwargs: SimpleNamespace(
+            stdout=(
+                "Name             Id             Version\n"
+                "----------------------------------------\n"
+                "Spotify          Spotify.Spotify 1.2.3\n"
+            ),
+            stderr="",
+            returncode=0,
+        )
+
+        packages = manager.search("spotify")
+
+        self.assertEqual(len(packages), 1)
+        self.assertEqual(packages[0].name, "Spotify")
+        self.assertEqual(packages[0].source, "Spotify.Spotify")
+
 
 class HomebrewCommandTests(unittest.TestCase):
     def test_install_rejects_flags_and_preserves_package_argument(self):
