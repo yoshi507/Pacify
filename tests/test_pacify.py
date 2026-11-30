@@ -340,7 +340,9 @@ class JavaScriptAndPythonPackageTests(unittest.TestCase):
                 link = bin_directory / "example-tool"
                 self.assertEqual(installed.version, "2.0")
                 self.assertTrue(env_path.is_dir())
-                self.assertTrue(link.is_file())\n                if not sys.platform.startswith("win"):\n                    self.assertTrue(link.is_symlink())
+                self.assertTrue(link.is_file())
+                if not sys.platform.startswith("win"):
+                    self.assertTrue(link.is_symlink())
                 self.assertEqual(manager.installed()[0].name, "example-tool")
 
                 manager.remove("example-tool")
