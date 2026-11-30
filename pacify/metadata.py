@@ -261,7 +261,7 @@ def _winget(package):
         text = (package_manifest or b"").decode("utf-8", "replace")
         locale = (locale_manifest or b"").decode("utf-8", "replace")
         def field(source, key):
-            match = re.search(r"^" + key + r":\\s*['\\"]?(.*?)['\\"]?\\s*$", source, re.M)
+            match = re.search(r"^" + key + r":\s*['\"]?(.*?)['\"]?\s*$", source, re.M)
             return match.group(1).strip() if match else ""
         return {
             "homepage": field(text, "PackageUrl"),
