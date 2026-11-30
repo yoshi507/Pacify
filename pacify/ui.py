@@ -1,6 +1,7 @@
 import json
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -35,9 +36,11 @@ class PacifyApp:
     def __init__(self, root):
         self.root = root
         self.distribution = current_distribution()
+        # Never perform network I/O while constructing the window. Use the local
+        # built-in definitions and any previously cached catalogue on startup.
         self.managers = [
             manager
-            for manager in create_managers(self.distribution, refresh_catalog=True)
+            for manager in create_managers(self.distribution, refresh_catalog=False)
             if manager.compatible
         ]
         self.manager_by_name = {manager.name: manager for manager in self.managers}
@@ -262,11 +265,17 @@ class PacifyApp:
         def find_packages():
             found = []
             errors = []
-            for manager in managers:
-                try:
-                    found.extend(manager.search(query))
-                except Exception as error:
-                    errors.append(f"{manager.name}: {error}")
+            # Independent sources can be queried together. A small worker cap
+            # keeps older/low-memory machines responsive and avoids spawning
+            # one thread per discovered package manager.
+            with ThreadPoolExecutor(max_workers=min(4, len(managers) or 1)) as pool:
+                pending = {pool.submit(manager.search, query): manager for manager in managers}
+                for future in as_completed(pending):
+                    manager = pending[future]
+                    try:
+                        found.extend(future.result())
+                    except Exception as error:
+                        errors.append(f"{manager.name}: {error}")
             return found, errors
 
         self._run_job(
@@ -576,11 +585,22 @@ class PacifyApp:
 
     def _collect_by_manager(self, managers, operation):
         results, errors = [], []
-        for manager in managers:
-            try:
-                results.append((manager, getattr(manager, operation)()))
-            except Exception as error:
-                errors.append(f"{manager.name}: {error}")
+        if not managers:
+            return results, errors
+        with ThreadPoolExecutor(max_workers=min(4, len(managers))) as pool:
+            pending = {
+                pool.submit(getattr(manager, operation)): manager
+                for manager in managers
+            }
+            for future in as_completed(pending):
+                manager = pending[future]
+                try:
+                    results.append((manager, future.result()))
+                except Exception as error:
+                    errors.append(f"{manager.name}: {error}")
+        # Keep display order stable regardless of which source finishes first.
+        order = {manager.name: index for index, manager in enumerate(managers)}
+        results.sort(key=lambda item: order[item[0].name])
         return results, errors
 
     def _show_installed(self, result):
