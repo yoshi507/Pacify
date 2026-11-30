@@ -61,7 +61,8 @@ def validate_definition(item):
     commands = item.get("commands")
     if not isinstance(name, str) or not name.strip() or len(name) > 60:
         raise ValueError("Invalid manager name.")
-    if (not isinstance(command, str) or not command or not command.replace("-", "").replace("_", "").isalnum()\n            or command.casefold() in DENIED_EXECUTABLES):
+    if (not isinstance(command, str) or not command or not command.replace("-", "").replace("_", "").isalnum()
+            or command.casefold() in DENIED_EXECUTABLES):
         raise ValueError(f"Invalid executable for {name}.")
     if not isinstance(platforms, list) or not platforms or not all(isinstance(x, str) for x in platforms) or not set(platforms) <= ALLOWED_PLATFORMS:
         raise ValueError(f"Invalid platforms for {name}.")
