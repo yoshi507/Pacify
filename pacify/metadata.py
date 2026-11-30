@@ -45,66 +45,86 @@ def _text(element, path):
 
 
 def _appstream_local(package):
-    """Read installed AppStream/metainfo XML without requiring extra libraries."""
+    """Read AppStream component metadata cached by Linux software centres."""
+    import gzip
+    from urllib.parse import urljoin
+
     roots = [
         Path("/usr/share/metainfo"),
         Path("/usr/local/share/metainfo"),
         Path.home() / ".local/share/metainfo",
         Path("/var/lib/flatpak/app"),
+        Path("/var/cache/swcatalog/xml"),
+        Path("/var/lib/app-info/xmls"),
     ]
     wanted = {
         package.name.casefold(),
         (package.source or "").casefold(),
-        (package.name.rsplit(".", 1)[-1]).casefold(),
+        package.name.rsplit(".", 1)[-1].casefold(),
     }
     checked = 0
     for root in roots:
         if not root.exists():
             continue
         try:
-            files = (path for pattern in ("*.metainfo.xml", "*.xml") for path in root.rglob(pattern))
+            files = (
+                path for pattern in ("*.metainfo.xml", "*.xml", "*.xml.gz")
+                for path in root.rglob(pattern)
+            )
             for path in files:
                 checked += 1
-                if checked > 500:
+                if checked > 600:
                     return {}
                 try:
                     if path.stat().st_size > _MAX_BYTES:
                         continue
-                    component = ET.parse(path).getroot()
+                    opener = gzip.open if path.name.endswith(".gz") else open
+                    with opener(path, "rb") as stream:
+                        document = ET.parse(stream).getroot()
                 except (OSError, ET.ParseError):
                     continue
-                ids = {
-                    _text(component, "id").casefold(),
-                    _text(component, "pkgname").casefold(),
-                    path.stem.casefold(),
-                }
-                name = _text(component, "name")
-                if not (wanted & ids or name.casefold() == package.name.casefold()):
-                    continue
-                screenshots = []
-                for screenshot in component.findall("./screenshots/screenshot"):
-                    image = screenshot.find("image")
-                    if image is not None and image.text:
-                        screenshots.append(image.text.strip())
-                icon = component.find("icon")
-                icon_url = ""
-                if icon is not None:
-                    icon_url = (icon.text or "").strip()
-                    if icon.get("type") == "local" and icon_url and Path(icon_url).is_file():
-                        icon_url = Path(icon_url).as_uri()
-                    elif icon_url.startswith("https://"):
-                        icon_url = _cache_icon(icon_url)
-                return {
-                    "description": _text(component, "description") or _text(component, "summary"),
-                    "homepage": next(
+                components = (
+                    [document] if document.tag.rsplit("}", 1)[-1] == "component"
+                    else document.findall(".//component")
+                )
+                media_base = document.get("media_baseurl", "")
+                for component in components:
+                    ids = {
+                        _text(component, "id").casefold(),
+                        _text(component, "pkgname").casefold(),
+                    }
+                    name = _text(component, "name")
+                    if not (wanted & ids or name.casefold() == package.name.casefold()):
+                        continue
+                    screenshots = []
+                    for screenshot in component.findall("./screenshots/screenshot"):
+                        image = screenshot.find("image")
+                        if image is not None and image.text:
+                            value = image.text.strip()
+                            screenshots.append(urljoin(media_base, value) if media_base else value)
+                    icon = component.find("icon")
+                    icon_url = ""
+                    if icon is not None:
+                        icon_value = (icon.text or "").strip()
+                        if icon.get("type") == "local" and icon_value and Path(icon_value).is_file():
+                            icon_url = Path(icon_value).as_uri()
+                        elif icon_value.startswith("https://"):
+                            icon_url = _cache_icon(icon_value)
+                        elif icon_value and media_base:
+                            icon_url = _cache_icon(urljoin(media_base, icon_value))
+                    homepage = next(
                         (link.text.strip() for link in component.findall("url")
                          if link.get("type") in ("homepage", None) and link.text),
                         "",
-                    ),
-                    "license": component.get("license") or _text(component, "project_license"),
-                    "icon_url": icon_url if icon_url.startswith(("https://", "file://")) else "",
-                    "screenshots": tuple(screenshots[:8]),
-                }
+                    )
+                    description = _text(component, "description") or _text(component, "summary")
+                    return {
+                        "description": description,
+                        "homepage": homepage,
+                        "license": component.get("license") or _text(component, "project_license"),
+                        "icon_url": icon_url,
+                        "screenshots": tuple(screenshots[:8]),
+                    }
         except OSError:
             continue
     return {}
