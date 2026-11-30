@@ -311,7 +311,12 @@ class PythonPackageManager(PackageManager):
     def _link_entry_points(self, name, environment):
         self.bin_directory.mkdir(parents=True, exist_ok=True)
         links = []
-        for script in (environment / self.scripts_directory).iterdir():
+        scripts = environment / self.scripts_directory
+        # Packages are not required to expose console entry points. Some
+        # Windows virtualenvs therefore have no Scripts directory at all.
+        if not scripts.is_dir():
+            return links
+        for script in scripts.iterdir():
             if (
                 script.name in self.excluded_scripts
                 or script.name.startswith("python")
