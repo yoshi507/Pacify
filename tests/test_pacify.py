@@ -127,7 +127,7 @@ class DistributionTests(unittest.TestCase):
 
     def test_homebrew_is_universal_but_not_available_without_its_binary(self):
         manager = BrewManager(Distribution("linuxmint", ("ubuntu", "debian"), "Linux Mint"))
-        with patch("pacify.managers.brew.executable", return_value=None):
+        with patch("pacify.managers.base.executable", return_value=None):
             self.assertTrue(manager.compatible)
             self.assertFalse(manager.available)
 
@@ -468,8 +468,8 @@ class GenericManagerTests(unittest.TestCase):
 
         manager = GenericManager(self.distribution, self.definition)
         manager._run = lambda argv, **_kwargs: SimpleNamespace(
-            stdout=("editor\\t2.0\\tA text editor\\n" if argv[1] == "search"
-                    else "editor\\t1.0\\n"),
+            stdout=("editor\t2.0\tA text editor\n" if argv[1] == "search"
+                    else "editor\t1.0\n"),
             stderr="",
             returncode=0,
         )
@@ -520,7 +520,7 @@ class GenericManagerTests(unittest.TestCase):
         manager = GenericManager(self.distribution, self.definition)
         manager.definition["commands"]["updates"]["columns"]["new_version"] = 2
         manager._run = lambda *_args, **_kwargs: SimpleNamespace(
-            stdout="editor\\t1.0\\t2.0\\n", stderr="", returncode=0
+            stdout="editor\t1.0\t2.0\n", stderr="", returncode=0
         )
         updates = manager.updates()
         self.assertEqual(
