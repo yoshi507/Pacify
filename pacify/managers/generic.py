@@ -43,14 +43,14 @@ class GenericManager(PackageManager):
                 return fields[index].strip() if isinstance(index, int) and index < len(fields) else ""
             name = field("name")
             if name:
-                yield name, field("version"), field("description")
+                yield name, field("version"), field("description"), field("new_version")
 
     def search(self, query):
         result = self._execute("search", query)
         spec = self._spec("search")
         return [
             Package(self.name, name, description, version)
-            for name, version, description in self._records(result.stdout, spec["columns"])
+            for name, version, description, _new_version in self._records(result.stdout, spec["columns"])
         ][:50]
 
     def installed(self):
@@ -68,7 +68,7 @@ class GenericManager(PackageManager):
         result = self._execute("updates")
         return [
             Update(self.name, name, version, new_version or version)
-            for name, version, new_version in self._records(result.stdout, spec["columns"])
+            for name, version, _description, new_version in self._records(result.stdout, spec["columns"])
         ]
 
     def _change(self, action, name):
@@ -81,7 +81,7 @@ class GenericManager(PackageManager):
     def update_package(self, name):
         self._check_package_name(name)
         if not self._spec("update"):
-            return super().update_package(name)
+            raise NotImplementedError(f"{self.name} does not support individual upgrades.")
         return self._execute("update", name)
 
     def update_all(self):
