@@ -1,7 +1,5 @@
 import json
 from dataclasses import replace
-import base64
-import urllib.request
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -762,6 +760,8 @@ class PacifyApp:
                         if is_appimage
                         else None
                     ),
+                    package=package,
+                    manager=manager,
                 )
             if visible < len(packages):
                 self._add_card(
@@ -866,7 +866,8 @@ class PacifyApp:
         ).pack(fill="x", pady=(12, 8))
 
     def _add_card(
-        self, title, subtitle, description, action=None, callback=None, secondary=None
+        self, title, subtitle, description, action=None, callback=None, secondary=None,
+        package=None, manager=None,
     ):
         card = tk.Frame(
             self.card_container,
@@ -897,11 +898,12 @@ class PacifyApp:
             cursor="hand2",
         )
         name_link.pack(fill="x")
-        name_link.bind(
-            "<Button-1>",
-            lambda _event, item=package, source=manager:
-                self._show_package_details(item, source),
-        ) if "package" in locals() and "manager" in locals() else None
+        if package is not None:
+            name_link.bind(
+                "<Button-1>",
+                lambda _event, item=package, source=manager:
+                    self._show_package_details(item, source),
+            )
         tk.Label(
             details,
             text=subtitle,
