@@ -58,7 +58,7 @@ class GenericManager(PackageManager):
         spec = self._spec("installed")
         return [
             Package(self.name, name, description, version, True)
-            for name, version, description in self._records(result.stdout, spec["columns"])
+            for name, version, description, _new_version in self._records(result.stdout, spec["columns"])
         ]
 
     def updates(self):
