@@ -1,0 +1,131 @@
+"""Built-in and remotely refreshed package-manager definitions.
+
+Remote definitions are JSON data, never Python code. Commands are executed as
+argument arrays (never through a shell) and are validated before use.
+"""
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CATALOG_URL = (
+    "https://raw.githubusercontent.com/yoshi507/Pacify/main/"
+    "pacify/manager-definitions.json"
+)
+CATALOG_VERSION = 1
+CACHE_MAX_AGE = 7 * 24 * 60 * 60
+MAX_CATALOG_BYTES = 512 * 1024
+ALLOWED_PLATFORMS = {"linux", "macos", "windows"}
+
+
+def _cache_path():
+    if os.name == "nt":
+        root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    else:
+        root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return root / "pacify" / "manager-definitions.json"
+
+
+def validate_definition(item):
+    if not isinstance(item, dict):
+        raise ValueError("Each manager definition must be an object.")
+    name = item.get("name")
+    command = item.get("command")
+    platforms = item.get("platforms")
+    families = item.get("families", [])
+    commands = item.get("commands")
+    if not isinstance(name, str) or not name.strip() or len(name) > 60:
+        raise ValueError("Invalid manager name.")
+    if not isinstance(command, str) or not command or not command.replace("-", "").replace("_", "").isalnum():
+        raise ValueError(f"Invalid executable for {name}.")
+    if not isinstance(platforms, list) or not platforms or not set(platforms) <= ALLOWED_PLATFORMS:
+        raise ValueError(f"Invalid platforms for {name}.")
+    if not isinstance(families, list) or not all(isinstance(x, str) and x for x in families):
+        raise ValueError(f"Invalid distribution families for {name}.")
+    if not isinstance(commands, dict):
+        raise ValueError(f"Missing commands for {name}.")
+    required = {"search", "installed", "install", "remove"}
+    if not required <= set(commands):
+        raise ValueError(f"{name} is missing required commands.")
+    allowed_placeholders = {"{query}", "{name}"}
+    for operation, spec in commands.items():
+        if operation not in {"search", "installed", "updates", "install", "remove", "update", "update_all"}:
+            raise ValueError(f"Unknown operation {operation!r}.")
+        if not isinstance(spec, dict):
+            raise ValueError(f"Invalid {operation} command for {name}.")
+        argv = spec.get("argv")
+        if not isinstance(argv, list) or not argv or argv[0] != command:
+            raise ValueError(f"{name} commands must start with its declared executable.")
+        for argument in argv:
+            if not isinstance(argument, str) or len(argument) > 300:
+                raise ValueError(f"Invalid argument in {name} command.")
+            if any(char in argument for char in ("\\n", "\\r", ";", "|", "&", "`", "$", ">", "<")):
+                raise ValueError(f"Unsafe shell-like syntax in {name} command.")
+            scrubbed = argument
+            for placeholder in allowed_placeholders:
+                scrubbed = scrubbed.replace(placeholder, "")
+            if "{" in scrubbed or "}" in scrubbed:
+                raise ValueError(f"Unsupported placeholder in {name} command.")
+        if bool(spec.get("privileged", False)) not in (True, False):
+            raise ValueError(f"Invalid privilege setting for {name}.")
+        if operation in {"search", "installed", "updates"}:
+            columns = spec.get("columns", {})
+            if not isinstance(columns, dict) or not all(
+                key in columns and isinstance(columns[key], int) and columns[key] >= 0
+                for key in ("name",)
+            ):
+                raise ValueError(f"{name} {operation} needs a name column.")
+    return item
+
+
+def validate_catalog(payload):
+    if not isinstance(payload, dict) or payload.get("schema") != CATALOG_VERSION:
+        raise ValueError("Unsupported manager catalogue schema.")
+    definitions = payload.get("managers")
+    if not isinstance(definitions, list) or len(definitions) > 200:
+        raise ValueError("Invalid manager catalogue.")
+    validated = []
+    seen = set()
+    for item in definitions:
+        definition = validate_definition(item)
+        key = definition["name"].casefold()
+        if key in seen:
+            raise ValueError(f"Duplicate manager: {definition['name']}")
+        seen.add(key)
+        validated.append(definition)
+    return validated
+
+
+def load_definitions(refresh=True):
+    """Load cached definitions, refreshing from Pacify's fixed HTTPS catalogue."""
+    path = _cache_path()
+    definitions = []
+    cache_is_fresh = False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        definitions = validate_catalog(payload)
+        cache_is_fresh = time.time() - path.stat().st_mtime < CACHE_MAX_AGE
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+
+    if refresh and not cache_is_fresh:
+        request = urllib.request.Request(
+            CATALOG_URL, headers={"User-Agent": "Pacify/1.0 manager-catalog"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=2.5) as response:
+                raw = response.read(MAX_CATALOG_BYTES + 1)
+            if len(raw) > MAX_CATALOG_BYTES:
+                raise ValueError("Manager catalogue is too large.")
+            payload = json.loads(raw.decode("utf-8"))
+            definitions = validate_catalog(payload)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            temporary.replace(path)
+        except (OSError, ValueError, UnicodeError, json.JSONDecodeError, urllib.error.URLError):
+            # Keep using the last validated cache or bundled definitions.
+            pass
+    return definitions
