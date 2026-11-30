@@ -37,7 +37,7 @@ class PacifyApp:
         self.distribution = current_distribution()
         self.managers = [
             manager
-            for manager in create_managers(self.distribution)
+            for manager in create_managers(self.distribution, refresh_catalog=True)
             if manager.compatible
         ]
         self.manager_by_name = {manager.name: manager for manager in self.managers}
