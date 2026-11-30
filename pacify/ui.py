@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -265,18 +266,28 @@ class PacifyApp:
         def find_packages():
             found = []
             errors = []
-            # Independent sources can be queried together. A small worker cap
-            # keeps older/low-memory machines responsive and avoids spawning
-            # one thread per discovered package manager.
+            installed_by_manager = {}
+            # Search and installed-state checks run concurrently per source.
+            # This lets Discover show the correct action without slowing the UI.
             with ThreadPoolExecutor(max_workers=min(4, len(managers) or 1)) as pool:
-                pending = {pool.submit(manager.search, query): manager for manager in managers}
+                pending = {}
+                for manager in managers:
+                    pending[pool.submit(manager.search, query)] = (manager, "search")
+                    pending[pool.submit(manager.installed)] = (manager, "installed")
                 for future in as_completed(pending):
-                    manager = pending[future]
+                    manager, operation = pending[future]
                     try:
-                        found.extend(future.result())
+                        packages_for_source = future.result()
+                        if operation == "search":
+                            found.extend(packages_for_source)
+                        else:
+                            installed_by_manager[manager.name] = packages_for_source
                     except Exception as error:
-                        errors.append(f"{manager.name}: {error}")
-            return found, errors
+                        if operation == "search":
+                            errors.append(f"{manager.name}: {error}")
+                        # An installed-list failure must not hide valid search
+                        # results; those results simply retain the Install action.
+            return found, errors, installed_by_manager
 
         self._run_job(
             "Searching available sources…",
@@ -284,14 +295,32 @@ class PacifyApp:
             lambda result: self._show_search_results(*result),
         )
 
-    def _show_search_results(self, packages, errors):
+    def _show_search_results(self, packages, errors, installed_by_manager=None):
         self._clear_cards()
         if not packages:
             self._add_empty("No matching applications were found.")
         grouped = {}
         for package in packages:
             grouped.setdefault(package.name.casefold(), []).append(package)
+        installed_by_manager = installed_by_manager or {}
         for candidates in grouped.values():
+            manager = self.manager_by_name.get(candidates[0].manager)
+            installed_packages = installed_by_manager.get(candidates[0].manager, [])
+            if manager:
+                installed_ids = {
+                    str(identifier).casefold()
+                    for item in installed_packages
+                    for identifier in (item.name, manager.package_identifier(item))
+                    if identifier
+                }
+                marked = []
+                for candidate in candidates:
+                    candidate_ids = {
+                        candidate.name.casefold(),
+                        str(manager.package_identifier(candidate)).casefold(),
+                    }
+                    marked.append(replace(candidate, installed=bool(candidate_ids & installed_ids)))
+                candidates = marked
             self._add_package_card(candidates)
         if errors:
             self._notify(
@@ -378,11 +407,18 @@ class PacifyApp:
             state="readonly",
             width=19,
         ).pack(side="right", padx=(4, 0), pady=12)
+        def act_on_selected():
+            manager, selected = choices[source_text.get()]
+            if selected.installed:
+                self._remove_item(manager, selected)
+            else:
+                self._install_item(manager, selected)
+
         ttk.Button(
             card,
-            text="Install",
+            text="Remove" if package.installed else "Install",
             style="Accent.TButton",
-            command=lambda: self._install_item(*choices[source_text.get()]),
+            command=act_on_selected,
         ).pack(side="right", padx=(4, 12), pady=12)
 
     def _install_item(self, manager, package):
@@ -635,7 +671,7 @@ class PacifyApp:
                         else self._remove_item(source, item)
                     ),
                     secondary=(
-                        lambda item=package, source=manager: self._remove_item(source, item)
+                        (lambda item=package, source=manager: self._remove_item(source, item))
                         if is_appimage
                         else None
                     ),
