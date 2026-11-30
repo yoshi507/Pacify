@@ -102,7 +102,7 @@ def _appstream_local(package):
                         image = screenshot.find("image")
                         if image is not None and image.text:
                             value = image.text.strip()
-                            screenshots.append(urljoin(media_base, value) if media_base else value)
+                            screenshots.append(_cache_icon(urljoin(media_base, value) if media_base else value) or (urljoin(media_base, value) if media_base else value))
                     icon = component.find("icon")
                     icon_url = ""
                     if icon is not None:
@@ -248,7 +248,7 @@ def _flatpak(package):
             "homepage": item.get("homepage") or urls.get("homepage") or "",
             "license": item.get("project_license") or item.get("license") or "",
             "icon_url": _cache_icon(icon),
-            "screenshots": tuple(dict.fromkeys(screenshots))[:8],
+            "screenshots": tuple(_cache_icon(url) or url for url in dict.fromkeys(screenshots))[:8],
         }
     except (ValueError, TypeError, AttributeError):
         return {}
