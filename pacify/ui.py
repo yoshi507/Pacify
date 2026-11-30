@@ -304,24 +304,27 @@ class PacifyApp:
             grouped.setdefault(package.name.casefold(), []).append(package)
         installed_by_manager = installed_by_manager or {}
         for candidates in grouped.values():
-            manager = self.manager_by_name.get(candidates[0].manager)
-            installed_packages = installed_by_manager.get(candidates[0].manager, [])
-            if manager:
-                installed_ids = {
-                    str(identifier).casefold()
-                    for item in installed_packages
-                    for identifier in (item.name, manager.package_identifier(item))
-                    if identifier
-                }
-                marked = []
-                for candidate in candidates:
+            marked = []
+            for candidate in candidates:
+                manager = self.manager_by_name.get(candidate.manager)
+                installed_packages = installed_by_manager.get(candidate.manager, [])
+                installed_ids = set()
+                if manager:
+                    installed_ids = {
+                        str(identifier).casefold()
+                        for item in installed_packages
+                        for identifier in (item.name, manager.package_identifier(item))
+                        if identifier
+                    }
                     candidate_ids = {
                         candidate.name.casefold(),
                         str(manager.package_identifier(candidate)).casefold(),
                     }
-                    marked.append(replace(candidate, installed=bool(candidate_ids & installed_ids)))
-                candidates = marked
-            self._add_package_card(candidates)
+                    candidate = replace(
+                        candidate, installed=bool(candidate_ids & installed_ids)
+                    )
+                marked.append(candidate)
+            self._add_package_card(marked)
         if errors:
             self._notify(
                 "Some sources could not be searched: " + "; ".join(errors),
@@ -396,17 +399,8 @@ class PacifyApp:
             description.configure(
                 text=selected.description or "No description provided by this source."
             )
+            action_button.configure(text="Remove" if selected.installed else "Install")
 
-        source_text.set(options[0])
-        source_text.trace_add("write", display_selected)
-        display_selected()
-        ttk.Combobox(
-            card,
-            textvariable=source_text,
-            values=options,
-            state="readonly",
-            width=19,
-        ).pack(side="right", padx=(4, 0), pady=12)
         def act_on_selected():
             manager, selected = choices[source_text.get()]
             if selected.installed:
@@ -414,12 +408,23 @@ class PacifyApp:
             else:
                 self._install_item(manager, selected)
 
-        ttk.Button(
+        source_text.set(options[0])
+        action_button = ttk.Button(
             card,
-            text="Remove" if package.installed else "Install",
+            text="Install",
             style="Accent.TButton",
             command=act_on_selected,
-        ).pack(side="right", padx=(4, 12), pady=12)
+        )
+        action_button.pack(side="right", padx=(4, 12), pady=12)
+        ttk.Combobox(
+            card,
+            textvariable=source_text,
+            values=options,
+            state="readonly",
+            width=19,
+        ).pack(side="right", padx=(4, 0), pady=12)
+        source_text.trace_add("write", display_selected)
+        display_selected()
 
     def _install_item(self, manager, package):
         if not manager.ready:
