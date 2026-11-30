@@ -232,44 +232,42 @@ def _winget(package):
     identifier = package.source or package.name
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", identifier):
         return {}
-    parts = identifier.split(".")
-    if len(parts) < 2:
+    publisher = identifier.split(".", 1)[0]
+    if not publisher:
         return {}
-    path = "/".join(parts[:2])
-    raw = _get(
+    root = (
         "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/"
-        + urllib.parse.quote(parts[0], safe="")
-        + "/" + urllib.parse.quote(parts[1], safe=""),
-        "application/vnd.github+json",
+        + urllib.parse.quote(publisher[0].lower(), safe="")
+        + "/" + urllib.parse.quote(publisher, safe="")
+        + "/" + urllib.parse.quote(identifier, safe="")
     )
+    raw = _get(root, "application/vnd.github+json")
     if not raw:
         return {}
     try:
         entries = json.loads(raw)
-        versions = [entry["name"] for entry in entries if entry.get("type") == "dir"]
+        versions = sorted(
+            entry["name"] for entry in entries
+            if entry.get("type") == "dir"
+            and re.fullmatch(r"[0-9][A-Za-z0-9.+_-]*", entry.get("name", ""))
+        )
         if not versions:
             return {}
-        manifest_path = (
-            f"manifests/{parts[0]}/{parts[1]}/{versions[-1]}/"
-            f"{identifier}.yaml"
-        )
-        manifest = _get(
+        base = (
             "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/"
-            + urllib.parse.quote(manifest_path, safe="/._-"),
-            "text/plain",
+            f"manifests/{publisher[0].lower()}/{publisher}/{identifier}/{versions[-1]}/"
         )
-        if not manifest:
-            return {}
-        text = manifest.decode("utf-8", "replace")
-        values = {}
-        for key in ("PackageName", "Publisher", "ShortDescription", "PackageUrl", "License"):
-            match = re.search(r"^" + key + r":\s*['\"]?(.*?)['\"]?\s*$", text, re.M)
-            if match:
-                values[key] = match.group(1)
+        package_manifest = _get(base + "Package.yaml", "text/plain")
+        locale_manifest = _get(base + "locale.en-US.yaml", "text/plain")
+        text = (package_manifest or b"").decode("utf-8", "replace")
+        locale = (locale_manifest or b"").decode("utf-8", "replace")
+        def field(source, key):
+            match = re.search(r"^" + key + r":\\s*['\\"]?(.*?)['\\"]?\\s*$", source, re.M)
+            return match.group(1).strip() if match else ""
         return {
-            "description": values.get("ShortDescription", ""),
-            "homepage": values.get("PackageUrl", ""),
-            "license": values.get("License", ""),
+            "homepage": field(text, "PackageUrl"),
+            "license": field(text, "License"),
+            "description": field(locale, "ShortDescription"),
         }
     except (ValueError, TypeError, KeyError):
         return {}
