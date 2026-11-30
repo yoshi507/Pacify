@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
@@ -37,6 +38,7 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(result.name, "Linux Mint 22")
         self.assertTrue(result.matches("ubuntu"))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "APT availability is Linux-specific")
     def test_manager_availability_requires_compatible_distro_and_binary(self):
         mint = Distribution("linuxmint", ("ubuntu", "debian"), "Linux Mint")
         with patch("pacify.managers.base.executable", return_value="/usr/bin/mock"):
@@ -422,6 +424,7 @@ class AppImageTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             AppImageCatalog._repository_url("https://example.com/acme/player")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AppImage integration is Linux-specific")
     def test_local_image_install_integrates_and_removal_preserves_source(self):
         with tempfile.TemporaryDirectory() as home:
             source = Path(home) / "source.AppImage"
