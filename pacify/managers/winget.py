@@ -175,7 +175,7 @@ class WingetManager(PackageManager):
     @staticmethod
     def _parse_table(text):
         # Strip ANSI colour/control sequences and keep the final progress redraw.
-        text = re.sub(r"\x1b\\[[0-?]*[ -/]*[@-~]", "", text)
+        text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
         lines = [line.split("\r")[-1].rstrip() for line in text.splitlines()]
         for i in range(1, len(lines)):
             rule = lines[i].strip()
@@ -184,7 +184,7 @@ class WingetManager(PackageManager):
                 break
         else:
             return []
-        cols = [(m.start(), m.group()) for m in re.finditer(r"\S+(?: \S+)*", header)]
+        cols = [(m.start(), m.group().strip()) for m in re.finditer(r"\S.*?(?=\s{2,}|$)", header)]
         rows = []
         for line in lines[i + 1:]:
             if not line.strip():
