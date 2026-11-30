@@ -6,6 +6,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import tkinter as tk
 from pathlib import Path
+import urllib.parse
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
@@ -323,7 +324,28 @@ class PacifyApp:
                             errors.append(f"{manager.name}: {error}")
                         # An installed-list failure must not hide valid search
                         # results; those results simply retain the Install action.
-            return found, errors, installed_by_manager
+            # Enrich a bounded number of results in parallel so icons and useful
+        # metadata are ready in the result cards without blocking Tk's UI loop.
+        enriched = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            pending = {
+                pool.submit(lookup_metadata, package, self.manager_by_name.get(package.manager)): package
+                for package in found[:40]
+            }
+            for future in as_completed(pending):
+                package = pending[future]
+                try:
+                    enriched.append(replace(package, **future.result()))
+                except Exception:
+                    enriched.append(package)
+        enriched_by_key = {
+            (item.manager, item.name, item.source): item for item in enriched
+        }
+        found = [
+            enriched_by_key.get((item.manager, item.name, item.source), item)
+            for item in found
+        ]
+        return found, errors, installed_by_manager
 
         self._run_job(
             "Searching available sources…",
@@ -387,7 +409,7 @@ class PacifyApp:
             height=1,
         )
         icon.pack(side="left", padx=(14, 0), pady=12)
-        self._apply_package_icon(icon, candidates[0].name)
+        self._apply_package_icon(icon, candidates[0].name, candidates[0].icon_url)
         details = tk.Frame(card, bg=self.colors["surface"])
         details.pack(side="left", fill="both", expand=True, padx=15, pady=12)
         package = candidates[0]
@@ -470,8 +492,18 @@ class PacifyApp:
         source_text.trace_add("write", display_selected)
         display_selected()
 
-    def _apply_package_icon(self, label, name):
+    def _apply_package_icon(self, label, name, icon_url=None):
         """Use an installed desktop icon when one is available; keep a monogram fallback."""
+        if icon_url and icon_url.startswith("file://"):
+            try:
+                local_path = Path(urllib.parse.urlparse(icon_url).path)
+                image = tk.PhotoImage(file=str(local_path))
+                if image.width() and image.height():
+                    self._icon_images[str(local_path)] = image
+                    label.configure(image=image, text="", width=48, height=48)
+                    return
+            except (tk.TclError, OSError, ValueError):
+                pass
         slug = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
         icon_names = {slug, slug.replace("-", ""), name.casefold()}
         roots = [
@@ -961,7 +993,7 @@ class PacifyApp:
         )
         icon.pack(side="left", padx=(14, 0), pady=12)
         if package is not None:
-            self._apply_package_icon(icon, package.name)
+            self._apply_package_icon(icon, package.name, package.icon_url)
         else:
             self._apply_package_icon(icon, title)
         details = tk.Frame(card, bg=self.colors["surface"])
