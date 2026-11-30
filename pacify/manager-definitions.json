@@ -1,4 +1,79 @@
 {
   "schema": 1,
-  "managers": []
+  "managers": [
+    {
+      "name": "OPKG",
+      "command": "opkg",
+      "platforms": [
+        "linux"
+      ],
+      "families": [
+        "openwrt"
+      ],
+      "commands": {
+        "search": {
+          "argv": [
+            "opkg",
+            "list",
+            "{query}"
+          ],
+          "columns": {
+            "delimiter": " - ",
+            "name": 0,
+            "version": 1,
+            "description": 2
+          },
+          "timeout": 120
+        },
+        "installed": {
+          "argv": [
+            "opkg",
+            "list-installed"
+          ],
+          "columns": {
+            "delimiter": " - ",
+            "name": 0,
+            "version": 1,
+            "description": 2
+          },
+          "timeout": 120
+        },
+        "install": {
+          "argv": [
+            "opkg",
+            "install",
+            "{name}"
+          ],
+          "privileged": true,
+          "timeout": 1800
+        },
+        "remove": {
+          "argv": [
+            "opkg",
+            "remove",
+            "{name}"
+          ],
+          "privileged": true,
+          "timeout": 1800
+        },
+        "update": {
+          "argv": [
+            "opkg",
+            "install",
+            "{name}"
+          ],
+          "privileged": true,
+          "timeout": 1800
+        },
+        "update_all": {
+          "argv": [
+            "opkg",
+            "upgrade"
+          ],
+          "privileged": true,
+          "timeout": 3600
+        }
+      }
+    }
+  ]
 }
