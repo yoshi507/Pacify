@@ -14,6 +14,7 @@ CATALOG_VERSION = 1
 CACHE_MAX_AGE = 7 * 24 * 60 * 60
 MAX_CATALOG_BYTES = 512 * 1024
 ALLOWED_PLATFORMS = {"linux", "macos", "windows"}
+DENIED_EXECUTABLES = {"sh", "bash", "zsh", "dash", "cmd", "powershell", "pwsh", "python", "python3", "perl", "ruby", "node", "busybox", "env"}
 
 # Kept in Python so frozen installers retain essential definitions offline.
 BUILTIN_DEFINITIONS = [
@@ -60,7 +61,7 @@ def validate_definition(item):
     commands = item.get("commands")
     if not isinstance(name, str) or not name.strip() or len(name) > 60:
         raise ValueError("Invalid manager name.")
-    if not isinstance(command, str) or not command or not command.replace("-", "").replace("_", "").isalnum():
+    if (not isinstance(command, str) or not command or not command.replace("-", "").replace("_", "").isalnum()\n            or command.casefold() in DENIED_EXECUTABLES):
         raise ValueError(f"Invalid executable for {name}.")
     if not isinstance(platforms, list) or not platforms or not all(isinstance(x, str) for x in platforms) or not set(platforms) <= ALLOWED_PLATFORMS:
         raise ValueError(f"Invalid platforms for {name}.")
@@ -78,7 +79,7 @@ def validate_definition(item):
         if not isinstance(spec, dict):
             raise ValueError(f"Invalid {operation} command for {name}.")
         argv = spec.get("argv")
-        if not isinstance(argv, list) or not argv or argv[0] != command:
+        if not isinstance(argv, list) or not argv or len(argv) > 30 or argv[0] != command:
             raise ValueError(f"{name} commands must start with its declared executable.")
         for argument in argv:
             if not isinstance(argument, str) or len(argument) > 300:
@@ -94,7 +95,7 @@ def validate_definition(item):
             if flag in spec and not isinstance(spec[flag], bool):
                 raise ValueError(f"Invalid {flag} setting for {name} {operation}.")
         if "timeout" in spec and (
-            not isinstance(spec["timeout"], int) or not 1 <= spec["timeout"] <= 3600
+            not isinstance(spec["timeout"], int) or isinstance(spec["timeout"], bool) or not 1 <= spec["timeout"] <= 3600
         ):
             raise ValueError(f"Invalid timeout for {name} {operation}.")
         if operation in {"search", "installed", "updates"}:
