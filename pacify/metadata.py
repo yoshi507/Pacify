@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import html
 import re
 import urllib.error
 import urllib.parse
@@ -228,20 +229,26 @@ def _flatpak(package):
         screenshots = []
         for screenshot in item.get("screenshots") or []:
             if isinstance(screenshot, dict):
-                images = screenshot.get("images") or screenshot.get("image") or []
-                if isinstance(images, str):
+                images = screenshot.get("images") or screenshot.get("image") or screenshot
+                if isinstance(images, dict):
+                    images = list(images.values())
+                elif isinstance(images, str):
                     images = [images]
                 screenshots.extend(
                     image for image in images
                     if isinstance(image, str) and image.startswith("https://")
                 )
         icon = item.get("icon", "")
+        urls = item.get("urls") or {}
+        description = item.get("description") or item.get("summary") or ""
+        description = html.unescape(re.sub(r"<[^>]+>", " ", description))
+        description = re.sub(r"\s+", " ", description).strip()
         return {
-            "description": item.get("description") or item.get("summary") or "",
-            "homepage": item.get("homepage") or "",
+            "description": description,
+            "homepage": item.get("homepage") or urls.get("homepage") or "",
             "license": item.get("project_license") or item.get("license") or "",
             "icon_url": _cache_icon(icon),
-            "screenshots": tuple(screenshots[:8]),
+            "screenshots": tuple(dict.fromkeys(screenshots))[:8],
         }
     except (ValueError, TypeError, AttributeError):
         return {}
