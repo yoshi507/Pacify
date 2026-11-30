@@ -826,6 +826,35 @@ class PacifyApp:
         # Keep display order stable regardless of which source finishes first.
         order = {manager.name: index for index, manager in enumerate(managers)}
         results.sort(key=lambda item: order[item[0].name])
+        if operation == "installed":
+            # Add real metadata icons to installed app cards too. Bound the
+            # enrichment work so large package lists remain responsive.
+            targets = [
+                (manager, package)
+                for manager, packages in results
+                for package in packages
+            ][:50]
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                pending = {
+                    pool.submit(lookup_metadata, package, manager): (manager, package)
+                    for manager, package in targets
+                }
+                enriched = {}
+                for future in as_completed(pending):
+                    manager, package = pending[future]
+                    try:
+                        metadata = future.result()
+                        if metadata:
+                            enriched[(manager.name, package.name)] = replace(package, **metadata)
+                    except Exception:
+                        pass
+            results = [
+                (manager, [
+                    enriched.get((manager.name, package.name), package)
+                    for package in packages
+                ])
+                for manager, packages in results
+            ]
         return results, errors
 
     def _show_installed(self, result):
