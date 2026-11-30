@@ -517,3 +517,23 @@ class GenericManagerTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             validate_catalog({"schema": 1, "managers": [self.definition, self.definition]})
+
+    def test_generic_manager_parses_update_versions(self):
+        from pacify.managers.generic import GenericManager
+
+        manager = GenericManager(self.distribution, self.definition)
+        manager.definition["commands"]["updates"]["columns"]["new_version"] = 2
+        manager._run = lambda *_args, **_kwargs: SimpleNamespace(
+            stdout="editor\\t1.0\\t2.0\\n", stderr="", returncode=0
+        )
+        updates = manager.updates()
+        self.assertEqual(
+            (updates[0].name, updates[0].current_version, updates[0].new_version),
+            ("editor", "1.0", "2.0"),
+        )
+
+    def test_builtin_catalogue_is_available_without_network(self):
+        from pacify.manager_catalog import load_definitions
+
+        names = {item["name"] for item in load_definitions(refresh=False)}
+        self.assertIn("OPKG", names)
