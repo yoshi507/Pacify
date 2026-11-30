@@ -22,12 +22,12 @@ _TIMEOUT = 5
 _MAX_BYTES = 2 * 1024 * 1024
 
 
-def _get(url: str, accept: str = "application/json"):
+def _get(url: str, accept: str = "application/json", extra_headers=None):
     if not url.startswith("https://"):
         return None
-    request = urllib.request.Request(
-        url, headers={"User-Agent": _USER_AGENT, "Accept": accept}
-    )
+    headers = {"User-Agent": _USER_AGENT, "Accept": accept}
+    headers.update(extra_headers or {})
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
             data = response.read(_MAX_BYTES + 1)
@@ -299,12 +299,104 @@ def _winget(package):
         return {}
 
 
+
+def _snap(package):
+    name = package.source or package.name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+.-]*", name):
+        return {}
+    raw = _get(
+        "https://api.snapcraft.io/v2/snaps/info/" + urllib.parse.quote(name, safe=""),
+        "application/json",
+        {"Snap-Device-Series": "16"},
+    )
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+        snap = payload.get("snap") or payload
+        media = snap.get("media") or []
+        icon = next((item.get("url", "") for item in media if item.get("type") == "icon"), "")
+        screenshots = tuple(
+            item.get("url") for item in media
+            if item.get("type") == "screenshot" and item.get("url", "").startswith("https://")
+        )
+        return {
+            "description": snap.get("description") or snap.get("summary") or "",
+            "homepage": snap.get("website") or "",
+            "license": snap.get("license") or "",
+            "icon_url": _cache_icon(icon),
+            "screenshots": screenshots[:8],
+        }
+    except (ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _chocolatey(package):
+    name = package.source or package.name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        return {}
+    escaped = name.replace("'", "''")
+    url = (
+        "https://community.chocolatey.org/api/v2/Packages()?$filter="
+        + urllib.parse.quote(f"Id eq '{escaped}'", safe="")
+        + "&$top=1"
+    )
+    raw = _get(url, "application/atom+xml, application/xml")
+    if not raw:
+        return {}
+    try:
+        root = ET.fromstring(raw)
+        fields = {}
+        for element in root.iter():
+            key = element.tag.rsplit("}", 1)[-1]
+            if key in ("Summary", "Description", "ProjectUrl", "IconUrl", "LicenseUrl"):
+                fields[key] = (element.text or "").strip()
+        return {
+            "description": fields.get("Description") or fields.get("Summary") or "",
+            "homepage": fields.get("ProjectUrl", ""),
+            "icon_url": _cache_icon(fields.get("IconUrl", "")),
+        }
+    except ET.ParseError:
+        return {}
+
+
+def _scoop(package):
+    name = package.source or package.name
+    parts = name.split("/", 1)
+    bucket, token = (parts[0], parts[1]) if len(parts) == 2 else ("Main", parts[0])
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", bucket) or not re.fullmatch(r"[A-Za-z0-9._-]+", token):
+        return {}
+    raw = _get(
+        "https://raw.githubusercontent.com/ScoopInstaller/"
+        + urllib.parse.quote(bucket, safe="")
+        + "/master/bucket/" + urllib.parse.quote(token, safe="") + ".json",
+        "application/json",
+    )
+    if not raw:
+        return {}
+    try:
+        item = json.loads(raw)
+        license_value = item.get("license", "")
+        if isinstance(license_value, dict):
+            license_value = license_value.get("identifier", "")
+        return {
+            "description": item.get("description") or "",
+            "homepage": item.get("homepage") or "",
+            "license": license_value or "",
+        }
+    except (ValueError, TypeError, AttributeError):
+        return {}
+
+
 def lookup_metadata(package, manager=None):
     """Return metadata fields discovered automatically; safe to call in a worker."""
     name = (getattr(manager, "name", None) or package.manager).casefold()
     providers = {
         "homebrew": _brew,
         "flatpak": _flatpak,
+        "snap": _snap,
+        "chocolatey": _chocolatey,
+        "scoop": _scoop,
         "npm": _npm,
         "python 3": _pypi,
         "pypi": _pypi,
