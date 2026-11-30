@@ -337,7 +337,7 @@ class JavaScriptAndPythonPackageTests(unittest.TestCase):
             with patch("pacify.managers.python.run", side_effect=fake_run):
                 installed = manager.install("example-tool")
                 env_path = root / "example-tool"
-                link = bin_directory / "example-tool"
+                link = bin_directory / ("example-tool.exe" if sys.platform.startswith("win") else "example-tool")
                 self.assertEqual(installed.version, "2.0")
                 self.assertTrue(env_path.is_dir())
                 self.assertTrue(link.is_file())
