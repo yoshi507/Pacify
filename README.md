@@ -106,6 +106,35 @@ installed and the image provides update information. Other AppImages cannot be
 updated automatically. Package cards use monogram icons when a source does not
 provide a standardized application icon.
 
+## Dynamic package-manager support
+
+Pacify combines dedicated adapters with a declarative manager catalogue. At
+startup it checks which catalogue-listed executables are present and only
+loads definitions compatible with the detected operating system and Linux
+distribution family. The generic adapter supports search, installed-package
+listing, install, remove, update checks, individual upgrades, and bulk upgrades
+when those operations are defined.
+
+Manager definitions live in `pacify/manager-definitions.json` in this
+repository. Pacify checks this fixed HTTPS URL at startup, validates the
+catalogue, and caches the last valid copy under the user's cache directory.
+If the network is unavailable, the cached definitions continue to work. New
+definitions can therefore reach existing Pacify installations without a
+desktop-app release.
+
+Definitions are JSON, not executable plugins. Commands are argument arrays
+passed directly to subprocesses (never through a shell), package names are
+validated, command names must match the declared executable, and unsupported
+operations are not advertised as working. The catalogue is maintained in the
+Pacify repository; adding support for a manager still requires a tested
+definition or a dedicated adapter when its output is too unusual for the
+generic tab-separated parser.
+
+The catalogue currently starts empty: existing built-in managers continue to
+use their dedicated, tested adapters. This infrastructure makes it possible to
+add further managers centrally, but it does not magically infer an unknown
+manager's command syntax or guarantee support for every package manager.
+
 ## Tests
 
 ```sh
