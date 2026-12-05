@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import __version__
 from .managers import create_managers
 from .model import Package
-from .metadata import lookup_metadata
+from .metadata import lookup_many, lookup_metadata
 from .os_release import current_distribution
 from .setup import can_setup, setup_manager
 
@@ -326,27 +326,27 @@ class PacifyApp:
                         # An installed-list failure must not hide valid search
                         # results; those results simply retain the Install action.
             # Enrich a bounded number of results in parallel so icons and useful
-        # metadata are ready in the result cards without blocking Tk's UI loop.
-        enriched = []
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            pending = {
-                pool.submit(lookup_metadata, package, self.manager_by_name.get(package.manager)): package
-                for package in found[:40]
-            }
-            for future in as_completed(pending):
-                package = pending[future]
+            # metadata are ready in the result cards. Lookups that take longer
+            # than a few seconds are skipped (and cached for next time) so the
+            # results never wait on a slow registry.
+            targets = found[:40]
+            metadata_by_index = lookup_many(
+                [(package, self.manager_by_name.get(package.manager)) for package in targets]
+            )
+            enriched = []
+            for index, package in enumerate(targets):
                 try:
-                    enriched.append(replace(package, **future.result()))
+                    enriched.append(replace(package, **metadata_by_index.get(index, {})))
                 except Exception:
                     enriched.append(package)
-        enriched_by_key = {
-            (item.manager, item.name, item.source): item for item in enriched
-        }
-        found = [
-            enriched_by_key.get((item.manager, item.name, item.source), item)
-            for item in found
-        ]
-        return found, errors, installed_by_manager
+            enriched_by_key = {
+                (item.manager, item.name, item.source): item for item in enriched
+            }
+            found = [
+                enriched_by_key.get((item.manager, item.name, item.source), item)
+                for item in found
+            ]
+            return found, errors, installed_by_manager
 
         self._run_job(
             "Searching available sources…",
@@ -852,20 +852,16 @@ class PacifyApp:
                 for manager, packages in results
                 for package in packages
             ][:50]
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                pending = {
-                    pool.submit(lookup_metadata, package, manager): (manager, package)
-                    for manager, package in targets
-                }
-                enriched = {}
-                for future in as_completed(pending):
-                    manager, package = pending[future]
-                    try:
-                        metadata = future.result()
-                        if metadata:
-                            enriched[(manager.name, package.name)] = replace(package, **metadata)
-                    except Exception:
-                        pass
+            metadata_by_index = lookup_many(targets)
+            enriched = {}
+            for index, (manager, package) in enumerate(targets):
+                metadata = metadata_by_index.get(index)
+                if not metadata:
+                    continue
+                try:
+                    enriched[(manager.name, package.name)] = replace(package, **metadata)
+                except Exception:
+                    pass
             results = [
                 (manager, [
                     enriched.get((manager.name, package.name), package)

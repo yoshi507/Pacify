@@ -4,10 +4,12 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..model import Package, Update
@@ -70,18 +72,26 @@ class PythonPackageManager(PackageManager):
             return self.compatible and bool(self.python_executable)
         return super().available
 
+    READY_CACHE_SECONDS = 60.0
+
     @property
     def ready(self):
         if not self.available:
             return False
+        # The UI reads this property many times per screen; only a positive
+        # answer is cached so setup still sees changes immediately.
+        if time.monotonic() < getattr(self, "_ready_until", 0.0):
+            return True
         try:
             run(
                 [self.python_executable, "-c", "import venv, ensurepip"],
                 timeout=10,
             )
-            return True
         except CommandError:
+            self._ready_until = 0.0
             return False
+        self._ready_until = time.monotonic() + self.READY_CACHE_SECONDS
+        return True
 
     def _check_package_name(self, name):
         if not isinstance(name, str) or not self.package_name.fullmatch(name):
@@ -116,77 +126,90 @@ class PythonPackageManager(PackageManager):
             )
         ]
 
+    def _map_records(self, function):
+        """Run per-environment pip calls concurrently, keeping record order."""
+        records = self._records()
+        if len(records) <= 1:
+            return [function(record) for record in records]
+        with ThreadPoolExecutor(max_workers=min(4, len(records))) as pool:
+            return list(pool.map(function, records))
+
+    def _installed_package(self, record):
+        path = self._environment(record)
+        if not path:
+            return None
+        result = run(
+            [
+                str(path / self.scripts_directory / self.venv_python),
+                "-m",
+                "pip",
+                "list",
+                "--format=json",
+            ],
+            timeout=60,
+        )
+        try:
+            installed = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise CommandError(
+                f"Python environment returned invalid package data: {error}"
+            ) from error
+        root = self._normalized(record["name"])
+        version = next(
+            (
+                item["version"]
+                for item in installed
+                if self._normalized(item.get("name", "")) == root
+            ),
+            "",
+        )
+        return Package(self.name, record["name"], "", version, True)
+
     def installed(self):
-        packages = []
-        for record in self._records():
-            path = self._environment(record)
-            if not path:
-                continue
-            result = run(
-                [
-                    str(path / self.scripts_directory / self.venv_python),
-                    "-m",
-                    "pip",
-                    "list",
-                    "--format=json",
-                ],
-                timeout=60,
+        return [
+            package for package in self._map_records(self._installed_package)
+            if package is not None
+        ]
+
+    def _environment_updates(self, record):
+        path = self._environment(record)
+        if not path:
+            return []
+        result = run(
+            [
+                str(path / self.scripts_directory / self.venv_python),
+                "-m",
+                "pip",
+                "list",
+                "--outdated",
+                "--format=json",
+            ],
+            timeout=120,
+        )
+        try:
+            packages = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise CommandError(
+                f"Python environment returned invalid update data: {error}"
+            ) from error
+        root = self._normalized(record["name"])
+        return [
+            Update(
+                self.name,
+                record["name"],
+                item.get("version", ""),
+                item.get("latest_version", ""),
             )
-            try:
-                installed = json.loads(result.stdout)
-            except json.JSONDecodeError as error:
-                raise CommandError(
-                    f"Python environment returned invalid package data: {error}"
-                ) from error
-            root = self._normalized(record["name"])
-            version = next(
-                (
-                    item["version"]
-                    for item in installed
-                    if self._normalized(item.get("name", "")) == root
-                ),
-                "",
-            )
-            packages.append(
-                Package(self.name, record["name"], "", version, True)
-            )
-        return packages
+            for item in packages
+            if self._normalized(item.get("name", "")) == root
+        ]
 
     def updates(self):
-        updates = []
-        for record in self._records():
-            path = self._environment(record)
-            if not path:
-                continue
-            result = run(
-                [
-                    str(path / self.scripts_directory / self.venv_python),
-                    "-m",
-                    "pip",
-                    "list",
-                    "--outdated",
-                    "--format=json",
-                ],
-                timeout=120,
-            )
-            try:
-                packages = json.loads(result.stdout)
-            except json.JSONDecodeError as error:
-                raise CommandError(
-                    f"Python environment returned invalid update data: {error}"
-                ) from error
-            root = self._normalized(record["name"])
-            for item in packages:
-                if self._normalized(item.get("name", "")) == root:
-                    updates.append(
-                        Update(
-                            self.name,
-                            record["name"],
-                            item.get("version", ""),
-                            item.get("latest_version", ""),
-                        )
-                    )
-        return updates
+        return [
+            update
+            for environment_updates in self._map_records(self._environment_updates)
+            for update in environment_updates
+        ]
 
     def _change(self, action, name):
         self._check_package_name(name)

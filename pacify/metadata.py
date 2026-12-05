@@ -10,15 +10,19 @@ import json
 import hashlib
 import html
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
 from pathlib import Path
 
 
 _USER_AGENT = "Pacify/1.0 (+https://github.com/yoshi507/Pacify)"
-_TIMEOUT = 5
+_TIMEOUT = 2
 _MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -45,12 +49,13 @@ def _text(element, path):
     return " ".join(part.strip() for part in node.itertext() if part.strip())
 
 
-def _appstream_local(package):
-    """Read AppStream component metadata cached by Linux software centres."""
-    import gzip
-    from urllib.parse import urljoin
+_APPSTREAM_FILE_LIMIT = 600
+_APPSTREAM_LOCK = threading.Lock()
+_APPSTREAM_INDEX = None
 
-    roots = [
+
+def _appstream_roots():
+    return [
         Path("/usr/share/metainfo"),
         Path("/usr/local/share/metainfo"),
         Path.home() / ".local/share/metainfo",
@@ -58,76 +63,102 @@ def _appstream_local(package):
         Path("/var/cache/swcatalog/xml"),
         Path("/var/lib/app-info/xmls"),
     ]
+
+
+def _appstream_index():
+    """Parse AppStream files once per session instead of once per package."""
+    global _APPSTREAM_INDEX
+    with _APPSTREAM_LOCK:
+        if _APPSTREAM_INDEX is not None:
+            return _APPSTREAM_INDEX
+        import gzip
+
+        entries = []
+        checked = 0
+        for root in _appstream_roots():
+            if checked > _APPSTREAM_FILE_LIMIT:
+                break
+            if not root.exists():
+                continue
+            try:
+                files = (
+                    path for pattern in ("*.metainfo.xml", "*.xml", "*.xml.gz")
+                    for path in root.rglob(pattern)
+                )
+                for path in files:
+                    checked += 1
+                    if checked > _APPSTREAM_FILE_LIMIT:
+                        break
+                    try:
+                        if path.stat().st_size > _MAX_BYTES:
+                            continue
+                        opener = gzip.open if path.name.endswith(".gz") else open
+                        with opener(path, "rb") as stream:
+                            document = ET.parse(stream).getroot()
+                    except (OSError, ET.ParseError):
+                        continue
+                    components = (
+                        [document] if document.tag.rsplit("}", 1)[-1] == "component"
+                        else document.findall(".//component")
+                    )
+                    media_base = document.get("media_baseurl", "")
+                    for component in components:
+                        ids = {
+                            _text(component, "id").casefold(),
+                            _text(component, "pkgname").casefold(),
+                        }
+                        ids.discard("")
+                        entries.append(
+                            (media_base, component, ids, _text(component, "name").casefold())
+                        )
+            except OSError:
+                continue
+        _APPSTREAM_INDEX = entries
+        return entries
+
+
+def _appstream_local(package):
+    """Read AppStream component metadata cached by Linux software centres."""
+    from urllib.parse import urljoin
+
     wanted = {
         package.name.casefold(),
         (package.source or "").casefold(),
         package.name.rsplit(".", 1)[-1].casefold(),
     }
-    checked = 0
-    for root in roots:
-        if not root.exists():
+    wanted.discard("")
+    for media_base, component, ids, name in _appstream_index():
+        if not (wanted & ids or name == package.name.casefold()):
             continue
-        try:
-            files = (
-                path for pattern in ("*.metainfo.xml", "*.xml", "*.xml.gz")
-                for path in root.rglob(pattern)
-            )
-            for path in files:
-                checked += 1
-                if checked > 600:
-                    return {}
-                try:
-                    if path.stat().st_size > _MAX_BYTES:
-                        continue
-                    opener = gzip.open if path.name.endswith(".gz") else open
-                    with opener(path, "rb") as stream:
-                        document = ET.parse(stream).getroot()
-                except (OSError, ET.ParseError):
-                    continue
-                components = (
-                    [document] if document.tag.rsplit("}", 1)[-1] == "component"
-                    else document.findall(".//component")
-                )
-                media_base = document.get("media_baseurl", "")
-                for component in components:
-                    ids = {
-                        _text(component, "id").casefold(),
-                        _text(component, "pkgname").casefold(),
-                    }
-                    name = _text(component, "name")
-                    if not (wanted & ids or name.casefold() == package.name.casefold()):
-                        continue
-                    screenshots = []
-                    for screenshot in component.findall("./screenshots/screenshot"):
-                        image = screenshot.find("image")
-                        if image is not None and image.text:
-                            value = image.text.strip()
-                            screenshots.append(_cache_icon(urljoin(media_base, value) if media_base else value) or (urljoin(media_base, value) if media_base else value))
-                    icon = component.find("icon")
-                    icon_url = ""
-                    if icon is not None:
-                        icon_value = (icon.text or "").strip()
-                        if icon.get("type") == "local" and icon_value and Path(icon_value).is_file():
-                            icon_url = Path(icon_value).as_uri()
-                        elif icon_value.startswith("https://"):
-                            icon_url = _cache_icon(icon_value)
-                        elif icon_value and media_base:
-                            icon_url = _cache_icon(urljoin(media_base, icon_value))
-                    homepage = next(
-                        (link.text.strip() for link in component.findall("url")
-                         if link.get("type") in ("homepage", None) and link.text),
-                        "",
-                    )
-                    description = _text(component, "description") or _text(component, "summary")
-                    return {
-                        "description": description,
-                        "homepage": homepage,
-                        "license": component.get("license") or _text(component, "project_license"),
-                        "icon_url": icon_url,
-                        "screenshots": tuple(screenshots[:8]),
-                    }
-        except OSError:
-            continue
+        screenshots = []
+        for screenshot in component.findall("./screenshots/screenshot"):
+            image = screenshot.find("image")
+            if image is not None and image.text:
+                value = image.text.strip()
+                screenshots.append(_cache_icon(urljoin(media_base, value) if media_base else value) or (urljoin(media_base, value) if media_base else value))
+        icon = component.find("icon")
+        icon_url = ""
+        if icon is not None:
+            icon_value = (icon.text or "").strip()
+            if icon.get("type") == "local" and icon_value and Path(icon_value).is_file():
+                icon_url = Path(icon_value).as_uri()
+            elif icon_value.startswith("https://"):
+                icon_url = _cache_icon(icon_value)
+            elif icon_value and media_base:
+                icon_url = _cache_icon(urljoin(media_base, icon_value))
+        homepage = next(
+            (link.text.strip() for link in component.findall("url")
+             if link.get("type") in ("homepage", None) and link.text),
+            "",
+        )
+        description = _text(component, "description") or _text(component, "summary")
+        return {
+            "description": description,
+            "homepage": homepage,
+            "license": component.get("license") or _text(component, "project_license"),
+            "icon_url": icon_url,
+            "screenshots": tuple(screenshots[:8]),
+        }
     return {}
 
 
@@ -388,8 +419,20 @@ def _scoop(package):
         return {}
 
 
-def lookup_metadata(package, manager=None):
-    """Return metadata fields discovered automatically; safe to call in a worker."""
+_HIT_TTL = 24 * 60 * 60
+_MISS_TTL = 10 * 60
+_CACHE_LIMIT = 2000
+_CACHE_LOCK = threading.Lock()
+_LOOKUP_CACHE = {}
+
+
+def clear_metadata_cache():
+    with _CACHE_LOCK:
+        _LOOKUP_CACHE.clear()
+
+
+def _lookup_uncached(package, manager):
+    """Return (metadata, complete). Incomplete results are only cached briefly."""
     name = (getattr(manager, "name", None) or package.manager).casefold()
     providers = {
         "homebrew": _brew,
@@ -407,6 +450,59 @@ def lookup_metadata(package, manager=None):
     if getattr(getattr(manager, "distribution", None), "platform", "") == "linux":
         result.update(_appstream_local(package))
     provider = providers.get(name)
+    complete = True
     if provider:
-        result.update({key: value for key, value in provider(package).items() if value})
-    return result
+        found = {key: value for key, value in provider(package).items() if value}
+        complete = bool(found)
+        result.update(found)
+    return result, complete
+
+
+def lookup_metadata(package, manager=None):
+    """Return metadata fields discovered automatically; safe to call in a worker.
+
+    Results are cached in memory so repeated renders do not repeat network
+    calls. Empty or partial results (offline, rate-limited) expire quickly.
+    """
+    name = (getattr(manager, "name", None) or package.manager).casefold()
+    key = (name, package.name, getattr(package, "source", "") or "")
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _LOOKUP_CACHE.get(key)
+    if cached and now < cached[0]:
+        return dict(cached[1])
+    result, complete = _lookup_uncached(package, manager)
+    ttl = _HIT_TTL if complete and result else _MISS_TTL
+    with _CACHE_LOCK:
+        if len(_LOOKUP_CACHE) >= _CACHE_LIMIT:
+            _LOOKUP_CACHE.clear()
+        _LOOKUP_CACHE[key] = (time.monotonic() + ttl, dict(result))
+    return dict(result)
+
+
+def lookup_many(pairs, timeout=3.0, workers=8):
+    """Look up (package, manager) pairs concurrently without waiting forever.
+
+    Returns {index: metadata} for lookups that finished within ``timeout``
+    seconds. Slower lookups keep running in the background and fill the cache,
+    so the next render of the same packages is enriched.
+    """
+    results = {}
+    if not pairs:
+        return results
+    pool = ThreadPoolExecutor(max_workers=workers)
+    futures = {
+        pool.submit(lookup_metadata, package, manager): index
+        for index, (package, manager) in enumerate(pairs)
+    }
+    try:
+        for future in as_completed(futures, timeout=timeout):
+            try:
+                results[futures[future]] = future.result()
+            except Exception:
+                pass
+    except FuturesTimeout:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return results
