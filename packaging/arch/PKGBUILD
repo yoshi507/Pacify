@@ -7,6 +7,9 @@ url="https://github.com/yoshi507/Pacify"
 license=('custom')
 depends=('polkit' 'libxkbcommon' 'wayland' 'mesa')
 makedepends=('rust')
+# Arch's LTO + lld combination drops the static aws-lc archive at link time
+# (undefined aws_lc_* symbols); disable LTO for this package.
+options=('!lto')
 source=("pacify-${pkgver}.tar.gz")
 sha256sums=('SKIP')
 
