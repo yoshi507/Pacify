@@ -2,7 +2,7 @@ name: Pacify tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, rust-rewrite]
   pull_request:
   workflow_dispatch:
 
@@ -16,13 +16,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Tk test dependency
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+        run: cargo test --locked
