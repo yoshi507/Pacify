@@ -16,9 +16,10 @@ build() {
   # the static aws-lc archive (via ureq/rustls) and breaks the final link
   # with undefined aws_lc_* symbols. Remove it for this build.
   export LDFLAGS="${LDFLAGS/-Wl,--as-needed/}"
-  # Arch's makepkg.conf also injects it via RUSTFLAGS link-args; a later
-  # --no-as-needed overrides it.
-  export RUSTFLAGS="${RUSTFLAGS} -C link-arg=-Wl,--no-as-needed"
+  # Arch's makepkg.conf also injects it via RUSTFLAGS link-args, before the
+  # static archive on the link line, so it must be removed outright (a
+  # trailing --no-as-needed does not rescue an earlier archive).
+  export RUSTFLAGS="${RUSTFLAGS//-C link-arg=-Wl,--as-needed/}"
   cargo build --release --locked
 }
 
