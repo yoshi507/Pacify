@@ -12,6 +12,10 @@ sha256sums=('SKIP')
 
 build() {
   cd "$srcdir/pacify-$pkgver"
+  # makepkg's default LDFLAGS include -Wl,--as-needed, which with lld drops
+  # the static aws-lc archive (via ureq/rustls) and breaks the final link
+  # with undefined aws_lc_* symbols. Remove it for this build.
+  export LDFLAGS="${LDFLAGS/-Wl,--as-needed/}"
   cargo build --release --locked
 }
 
