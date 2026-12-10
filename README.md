@@ -85,7 +85,9 @@ Flathub remote configured so the GNOME runtime can be installed.
 
 The Windows executable and macOS disk image are built automatically through
 GitHub Actions. Open the repository's **Actions** tab and select
-**Build Pacify desktop releases**. The workflow runs on pushes to `main` and
+**Build Pacify desktop releases**. The Rust workflow (in
+`packaging/github-workflows/` on this branch until it is moved into
+`.github/workflows/` — see RUST_REWRITE.md) runs on pushes to `main` and
 `rust-rewrite`, version tags beginning with `v`, or manual dispatch. Branch
 pushes only produce workflow artifacts; publishing installers to the v1.0.0
 release happens only for version tags or a manual dispatch.

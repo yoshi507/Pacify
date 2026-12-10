@@ -63,10 +63,19 @@ Rust, keeping the same features, manager command lines, on-disk layout
 
 ## Packaging / workflow changes
 
-`.github/workflows/build-desktop.yml` is adapted from `main`: same six jobs
-and artifact names, now shipping the Rust binary — Windows `.exe` and macOS
-`.dmg` (cargo instead of PyInstaller), Linux `.deb`, `.flatpak`, `.rpm` and
-Arch `.pkg.tar.zst`. It also triggers on pushes to `rust-rewrite`.
+The adapted workflows live in `packaging/github-workflows/` on this branch
+(`build-desktop.yml`, `tests.yml`): same six jobs and artifact names as
+`main`, now shipping the Rust binary — Windows `.exe` and macOS `.dmg` (cargo
+instead of PyInstaller), Linux `.deb`, `.flatpak`, `.rpm` and Arch
+`.pkg.tar.zst`, triggering on pushes to `rust-rewrite` too.
+
+They could not be written to `.github/workflows/` directly: the GitHub App
+integration used for this rewrite does not have the `workflows` permission
+(GitHub returned 403 for both workflow files, while every other file pushed
+fine). To activate them, move the two files from `packaging/github-workflows/`
+into `.github/workflows/` (web UI or a local clone), or grant the app the
+workflows permission and re-push. Until then, the workflows inherited from
+`main` still run the Python builds/tests and do not trigger on this branch.
 
 - The publish job is gated to version tags or manual dispatch, so a branch
   push cannot overwrite the v1.0.0 release assets.
