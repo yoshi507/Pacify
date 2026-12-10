@@ -1,7 +1,13 @@
-.PHONY: test deb flatpak macos
+.PHONY: test build run deb flatpak macos
 
 test:
-	python3 -m unittest discover -s tests -v
+	cargo test --locked
+
+build:
+	cargo build --release --locked
+
+run:
+	cargo run --release --locked
 
 deb:
 	./packaging/build_deb.sh

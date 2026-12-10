@@ -16,11 +16,14 @@ modules:
   - name: pacify
     buildsystem: simple
     build-commands:
-      - install -d /app/bin /app/lib/pacify /app/share/applications /app/share/icons/hicolor/scalable/apps
-      - cp -R dist/flatpak-app/pacify/. /app/lib/pacify/
-      - install -Dm755 packaging/flatpak/pacify-launcher /app/bin/pacify
-      - install -Dm644 packaging/flatpak/com.pacify.Pacify.desktop /app/share/applications/com.pacify.Pacify.desktop
-      - install -Dm644 packaging/pacify.svg /app/share/icons/hicolor/scalable/apps/com.pacify.Pacify.svg
+      - install -Dm755 pacify /app/bin/pacify
+      - install -Dm644 com.pacify.Pacify.desktop /app/share/applications/com.pacify.Pacify.desktop
+      - install -Dm644 pacify.svg /app/share/icons/hicolor/scalable/apps/com.pacify.Pacify.svg
     sources:
-      - type: dir
-        path: ../..
+      - type: file
+        path: ../../dist/flatpak-app/pacify
+        dest-filename: pacify
+      - type: file
+        path: com.pacify.Pacify.desktop
+      - type: file
+        path: ../pacify.svg

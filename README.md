@@ -1,21 +1,34 @@
 # Pacify
 
-Pacify is a lightweight Linux desktop application for discovering, installing,
+Pacify is a lightweight desktop application for discovering, installing,
 removing, and updating software through the package managers available on your
-system. It uses Python's standard library and Tk, and never needs to run its
-desktop interface as root.
+system. This branch is the Rust rewrite (egui/eframe GUI, native binary); see
+[RUST_REWRITE.md](RUST_REWRITE.md) for the parity checklist, speed changes and
+known gaps. Pacify never needs to run its desktop interface as root.
 
 ## Run from source
 
-On Debian, Ubuntu, and Linux Mint:
+Install Rust (https://rustup.rs), then:
 
 ```sh
-sudo apt install python3 python3-tk pkexec
-python3 -m pacify
+cargo run --release
 ```
 
-On macOS, install Python 3 with Tk and run `python3 -m pacify`. On Windows,
-install Python 3 from python.org with Tcl/Tk and run `py -3 -m pacify`.
+On Debian, Ubuntu, and Linux Mint you also need the GUI build libraries and
+`pkexec` at runtime:
+
+```sh
+sudo apt install pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev pkexec
+```
+
+There are also headless subcommands (new in the Rust version):
+
+```sh
+pacify search firefox
+pacify installed
+pacify updates
+pacify managers
+```
 
 Pacify detects the operating system and lists only its compatible package
 managers. Linux shows compatible native managers plus installed universal
@@ -28,40 +41,39 @@ isolated in individual virtual environments under
 `~/.local/share/pacify/python-packages`; generated command-line entry points are
 linked into the user's local bin directory. On Windows, npm and Python package
 data and generated command launchers are stored under the user's Local AppData
-directory. Python package
-discovery looks up the exact project name on PyPI, because PyPI does not offer
-a public text-search API.
+directory. Python package discovery looks up the exact project name on PyPI,
+because PyPI does not offer a public text-search API.
 
 System package changes use the operating system's authorization flow where
 required (PolicyKit on Linux, an administrator prompt for MacPorts, and UAC for
 Chocolatey). Pacify itself does not run elevated. AppImages are installed to
 `~/.local/opt/pacify` and registered in the current user's desktop menu; they
-do not require root. AppImage discovery uses the public
-`appimage.github.io` feed. Downloads are resolved from GitHub release assets,
-restricted to HTTPS GitHub hosts, and checked for an ELF header before saving.
-Review downloaded software before running it.
+do not require root. AppImage discovery uses the public `appimage.github.io`
+feed. Downloads are resolved from GitHub release assets, restricted to HTTPS
+GitHub hosts, and checked for an ELF header before saving. Review downloaded
+software before running it.
 
 ## Build a Debian package
 
-Requirements: `dpkg-deb`, Python 3, `python3-tk`, and `pkexec` on the target
-system.
+Requirements: Rust/cargo, `dpkg-deb`, and the GUI build libraries above.
 
 ```sh
 ./packaging/build_deb.sh
 sudo apt install ./dist/pacify_*.deb
 ```
 
-The `.deb` installs the application, a desktop launcher, and its icon. It
-declares `python3-tk` and `pkexec` as runtime dependencies.
+The `.deb` installs the native binary, a desktop launcher, and its icon. It is
+an `amd64` package (the Python version was architecture-independent) and
+declares `pkexec` plus the GUI runtime libraries as dependencies.
 
 ## Download installers
 
 The GitHub release includes direct installer files for all supported desktop
 platforms:
 
-- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.0.0_all.deb`)
-- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.0.0-1.noarch.rpm`)
-- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.0.0-1-any.pkg.tar.zst`)
+- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.0.0_amd64.deb`)
+- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.0.0-1.x86_64.rpm`)
+- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.0.0-1-x86_64.pkg.tar.zst`)
 - Any Linux distribution with Flatpak: `.flatpak` (install with `flatpak install --user ./Pacify.flatpak`)
 - Windows: `.exe`
 - macOS: `.dmg`
@@ -73,26 +85,29 @@ Flathub remote configured so the GNOME runtime can be installed.
 
 The Windows executable and macOS disk image are built automatically through
 GitHub Actions. Open the repository's **Actions** tab and select
-**Build Pacify desktop releases**. The workflow runs on pushes to `main`,
-version tags beginning with `v`, or manual dispatch.
+**Build Pacify desktop releases**. The workflow runs on pushes to `main` and
+`rust-rewrite`, version tags beginning with `v`, or manual dispatch. Branch
+pushes only produce workflow artifacts; publishing installers to the v1.0.0
+release happens only for version tags or a manual dispatch.
 
-Each successful run publishes two downloadable artifacts:
-`Pacify-Windows-EXE` and `Pacify-macOS-DMG`. The Windows build is a
-single-file executable; the macOS build is a compressed DMG containing
-`Pacify.app`.
+Each successful run publishes six downloadable artifacts:
+`Pacify-Windows-EXE`, `Pacify-macOS-DMG`, `Pacify-Linux-DEB`,
+`Pacify-Linux-Flatpak`, `Pacify-Linux-RPM`, and `Pacify-Linux-Arch`. The
+Windows build is a single-file executable; the macOS build is a compressed DMG
+containing `Pacify.app`.
 
-Flatpak builds use `make flatpak` and require `flatpak`,
-`flatpak-builder`, and the GNOME 50 runtime and SDK (the SDK's Python must
-include Tk).
+Flatpak builds use `make flatpak` and require `flatpak`, `flatpak-builder`,
+Rust, and the GNOME runtime and SDK.
 
 ## Supported operations and limitations
 
 APT, Pacman, DNF, Zypper, Flatpak, Snap, Nix, Homebrew, MacPorts, winget,
-Chocolatey, Scoop, npm, and Python 3 have dedicated adapters. OPKG is supported
-through the dynamic catalogue on OpenWrt. Manager support
-is shown only on compatible operating systems and when its command is
-available. Search, installed-package listing, installation/removal, and update
-checks use each manager's command-line interface.
+Chocolatey, Scoop, npm, and Python 3 have dedicated adapters. APK and XBPS are
+supported on Alpine and Void. OPKG is supported through the dynamic catalogue
+on OpenWrt. Manager support is shown only on compatible operating systems and
+when its command is available. Search, installed-package listing,
+installation/removal, and update checks use each manager's command-line
+interface.
 
 Some managers do not expose consistent descriptions or update progress, so
 Pacify displays the metadata and command output they provide. DNF/Yum package
@@ -139,5 +154,5 @@ an unknown manager's command syntax or guarantee support for every package manag
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests -v
+cargo test
 ```

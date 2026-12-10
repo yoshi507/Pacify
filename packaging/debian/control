@@ -2,9 +2,9 @@ Package: pacify
 Version: 1.0.0
 Section: admin
 Priority: optional
-Architecture: all
+Architecture: amd64
 Maintainer: Pacify maintainers
-Depends: python3 (>= 3.8), python3-tk, pkexec
+Depends: pkexec, libxkbcommon0, libwayland-client0, libgl1
 Description: Universal Linux package manager
  A lightweight desktop application for discovering, installing, managing,
  and updating packages from multiple Linux package managers.

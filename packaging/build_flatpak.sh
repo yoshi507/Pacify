@@ -11,9 +11,15 @@ command -v flatpak >/dev/null 2>&1 || {
     echo "Missing build dependency: flatpak" >&2
     exit 1
 }
-mkdir -p "$root/dist"
-flatpak-builder --force-clean --repo="$root/dist/flatpak-repo" \
+command -v cargo >/dev/null 2>&1 || {
+    echo "Missing build dependency: cargo (install Rust from https://rustup.rs)" >&2
+    exit 1
+}
+(cd "$root" && cargo build --release --locked)
+mkdir -p "$root/dist/flatpak-app"
+install -m 0755 "$root/target/release/pacify" "$root/dist/flatpak-app/pacify"
+flatpak-builder --force-clean --default-branch=main --repo="$root/dist/flatpak-repo" \
     "$root/dist/flatpak-build" "$manifest"
 flatpak build-bundle "$root/dist/flatpak-repo" \
-    "$root/dist/pacify.flatpak" com.pacify.Pacify stable
-printf 'Built %s\n' "$root/dist/pacify.flatpak"
+    "$root/dist/Pacify.flatpak" com.pacify.Pacify main
+printf 'Built %s\n' "$root/dist/Pacify.flatpak"
