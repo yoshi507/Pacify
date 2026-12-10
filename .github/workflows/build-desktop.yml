@@ -5,11 +5,15 @@ on:
   push:
     branches:
       - main
+      - rust-rewrite
     tags:
       - "v*"
 
 permissions:
   contents: write
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   windows-exe:
@@ -17,11 +21,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install build dependencies
-        run: python -m pip install --upgrade pip pyinstaller
+      - uses: dtolnay/rust-toolchain@stable
       - name: Build EXE
         shell: pwsh
         run: ./packaging/build_windows.ps1
@@ -36,11 +36,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install build dependencies
-        run: python -m pip install --upgrade pip pyinstaller
+      - uses: dtolnay/rust-toolchain@stable
       - name: Build DMG
         run: |
           chmod +x packaging/build_macos.sh
@@ -56,15 +52,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Build DEB
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev
+          sudo apt-get install -y dpkg-dev pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          chmod +x packaging/build_deb.sh
           ./packaging/build_deb.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Pacify-Linux-DEB
-          path: dist/pacify_1.0.0_all.deb
+          path: dist/pacify_1.0.0_amd64.deb
           if-no-files-found: error
 
   linux-flatpak:
@@ -72,17 +70,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install Flatpak build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder python3-tk python3-venv
+          sudo apt-get install -y flatpak flatpak-builder pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Build self-contained Linux app
         run: |
-          python3 -m venv "$RUNNER_TEMP/pacify-build"
-          "$RUNNER_TEMP/pacify-build/bin/python" -m pip install --upgrade pip pyinstaller
+          cargo build --release --locked
           mkdir -p dist/flatpak-app
-          PYTHONPATH=. "$RUNNER_TEMP/pacify-build/bin/pyinstaller" --clean --noconfirm --onedir --windowed --name pacify --distpath dist/flatpak-app --workpath "$RUNNER_TEMP/pacify-work" packaging/launcher.py
-          test -x dist/flatpak-app/pacify/pacify
+          install -m 0755 target/release/pacify dist/flatpak-app/pacify
+          test -x dist/flatpak-app/pacify
       - name: Build Flatpak bundle
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -100,21 +98,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Build RPM
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm
+          sudo apt-get install -y rpm pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
           mkdir -p "$HOME/rpmbuild/SOURCES" "$HOME/rpmbuild/SPECS"
-          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.0.0.tar.gz" --transform='s,^,pacify-1.0.0/,' pacify packaging
+          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.0.0.tar.gz" --transform='s,^,pacify-1.0.0/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           cp packaging/rpm/pacify.spec "$HOME/rpmbuild/SPECS/pacify.spec"
           rpmbuild -bb "$HOME/rpmbuild/SPECS/pacify.spec"
           mkdir -p dist
-          cp "$HOME"/rpmbuild/RPMS/noarch/*.rpm dist/
-          test -s dist/pacify-1.0.0-1.noarch.rpm
+          cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm dist/
+          test -s dist/pacify-1.0.0-1.x86_64.rpm
       - uses: actions/upload-artifact@v4
         with:
           name: Pacify-Linux-RPM
-          path: dist/pacify-1.0.0-1.noarch.rpm
+          path: dist/pacify-1.0.0-1.x86_64.rpm
           if-no-files-found: error
 
   linux-arch:
@@ -126,25 +125,28 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pacify-arch"
           cp packaging/arch/PKGBUILD "$RUNNER_TEMP/pacify-arch/PKGBUILD"
-          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.0.0.tar.gz" --transform='s,^,pacify-1.0.0/,' pacify packaging
+          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.0.0.tar.gz" --transform='s,^,pacify-1.0.0/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           docker run --rm -v "$RUNNER_TEMP/pacify-arch:/build" archlinux:latest bash -lc '
             pacman -Syu --noconfirm
-            pacman -S --noconfirm --needed base-devel python tk polkit
+            pacman -S --noconfirm --needed base-devel rust polkit libxkbcommon wayland mesa libx11
             useradd -m builder
             chown -R builder:builder /build
             su builder -c "cd /build && makepkg --noconfirm --cleanbuild"
           '
           mkdir -p dist
           cp "$RUNNER_TEMP"/pacify-arch/*.pkg.tar.zst dist/
-          test -s dist/pacify-1.0.0-1-any.pkg.tar.zst
+          test -s dist/pacify-1.0.0-1-x86_64.pkg.tar.zst
       - uses: actions/upload-artifact@v4
         with:
           name: Pacify-Linux-Arch
-          path: dist/pacify-1.0.0-1-any.pkg.tar.zst
+          path: dist/pacify-1.0.0-1-x86_64.pkg.tar.zst
           if-no-files-found: error
 
   publish-release-installers:
     name: Publish direct installers to v1.0.0
+    # Branch pushes (including rust-rewrite) only build artifacts. Publishing
+    # to the v1.0.0 release happens for version tags or a manual dispatch.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     needs:
       - windows-exe
@@ -184,14 +186,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in Pacify.exe Pacify.dmg pacify_1.0.0_all.deb Pacify.flatpak pacify-1.0.0-1.noarch.rpm pacify-1.0.0-1-any.pkg.tar.zst; do
+          for file in Pacify.exe Pacify.dmg pacify_1.0.0_amd64.deb Pacify.flatpak pacify-1.0.0-1.x86_64.rpm pacify-1.0.0-1-x86_64.pkg.tar.zst; do
             test -s "release-assets/$file"
           done
           gh release upload v1.0.0 release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
 
           release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.0" --jq '.id')
           gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" --paginate \
-            --jq '.[] | select(.name != "pacify_1.0.0_all.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.0.0-1.noarch.rpm" and .name != "pacify-1.0.0-1-any.pkg.tar.zst") | .id' |
+            --jq '.[] | select(.name != "pacify_1.0.0_amd64.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.0.0-1.x86_64.rpm" and .name != "pacify-1.0.0-1-x86_64.pkg.tar.zst") | .id' |
           while read -r asset_id; do
             [ -n "$asset_id" ] || continue
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
