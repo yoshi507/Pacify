@@ -1,3 +1,7 @@
+# The Rust release profile strips the binary, so there is no debuginfo to
+# extract; without this rpmbuild fails on an empty debugfiles.list.
+%global debug_package %{nil}
+
 Name:           pacify
 Version:        1.0.0
 Release:        1
