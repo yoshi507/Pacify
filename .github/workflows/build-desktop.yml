@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - main
-      - rust-rewrite
+      - rust-edition
     tags:
       - "v*"
 
@@ -144,7 +144,7 @@ jobs:
 
   publish-release-installers:
     name: Publish direct installers to v1.0.0
-    # Branch pushes (including rust-rewrite) only build artifacts. Publishing
+    # Branch pushes (including rust-edition) only build artifacts. Publishing
     # to the v1.0.0 release happens for version tags or a manual dispatch.
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
