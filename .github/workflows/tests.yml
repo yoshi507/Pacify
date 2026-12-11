@@ -2,7 +2,7 @@ name: Pacify tests
 
 on:
   push:
-    branches: [main, rust-rewrite]
+    branches: [main, rust-edition]
   pull_request:
   workflow_dispatch:
 
