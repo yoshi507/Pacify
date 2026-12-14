@@ -54,6 +54,51 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+pub fn state_dir() -> PathBuf {
+    if cfg!(windows) {
+        data_dir()
+    } else if let Some(xdg) = std::env::var_os("XDG_STATE_HOME") {
+        PathBuf::from(xdg).join("pacify")
+    } else {
+        home_dir().join(".local").join("state").join("pacify")
+    }
+}
+
+pub fn startup_log_path() -> PathBuf {
+    state_dir().join("startup.log")
+}
+
+/// Append one line to ~/.local/state/pacify/startup.log. Best-effort:
+/// logging must never stop the app opening. Rotates (truncates) past 256 KiB.
+pub fn log_startup(message: &str) {
+    use std::io::Write;
+    // Parallel manager probes log concurrently; keep lines whole.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = startup_log_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 256 * 1024 {
+        let _ = std::fs::write(&path, "");
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(
+            file,
+            "[{secs}] pacify {} {message}",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+}
+
 /// Small HTTPS GET helper with the same limits the Python version used:
 /// 2s metadata timeouts are passed in by callers, bodies are size-capped.
 pub fn https_get(url: &str, timeout_secs: u64, max_bytes: usize) -> Option<Vec<u8>> {

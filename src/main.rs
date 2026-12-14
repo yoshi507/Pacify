@@ -41,9 +41,13 @@ fn main() {
                  pacify installed       list installed packages\n  \
                  pacify updates         list available updates\n  \
                  pacify managers        list detected package managers\n  \
+                 pacify doctor          timing diagnostics for startup/search\n  \
                  pacify --version       print version",
                 env!("CARGO_PKG_VERSION")
             );
+        }
+        Some("doctor") => {
+            std::process::exit(doctor());
         }
         Some(command) => {
             let distribution = current_distribution();
@@ -160,4 +164,44 @@ where
         }
         code
     })
+}
+
+/// `pacify doctor`: per-manager ready/search/installed timings plus the
+/// startup log location, so slow or never-opening installs are diagnosable
+/// from one paste.
+fn doctor() -> i32 {
+    let distribution = current_distribution();
+    println!("pacify {}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "distribution: {} ({})",
+        distribution.name, distribution.platform
+    );
+    println!("startup log: {}", paths::startup_log_path().display());
+    let managers: Vec<Manager> = create_managers(&distribution, false)
+        .into_iter()
+        .filter(|manager| manager.compatible())
+        .collect();
+    for manager in &managers {
+        let started = std::time::Instant::now();
+        let ready = manager.ready();
+        println!(
+            "{}\tready={}\t{}ms",
+            manager.name(),
+            ready,
+            started.elapsed().as_millis()
+        );
+        if ready {
+            let started = std::time::Instant::now();
+            match manager.installed() {
+                Ok(packages) => println!(
+                    "{}\tinstalled={}\t{}ms",
+                    manager.name(),
+                    packages.len(),
+                    started.elapsed().as_millis()
+                ),
+                Err(error) => println!("{}\tinstalled ERROR: {}", manager.name(), error.message),
+            }
+        }
+    }
+    0
 }

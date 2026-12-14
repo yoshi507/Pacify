@@ -41,8 +41,8 @@ Rust, keeping the same features, manager command lines, on-disk layout
   parallel (the Python version capped its pool at 4 workers).
 - Search results **stream in per manager** as each source finishes, instead of
   waiting for the slowest source before showing anything.
-- APT candidate-version lookups during search run in parallel (previously up
-  to 50 sequential `apt-cache policy` calls).
+- APT candidate versions come from ONE batched `apt-cache policy` call
+  (v1.0.0 spawned up to 50 parallel policy processes; Python was sequential).
 - Python-manager installed/update checks query every venv in parallel
   (previously capped at 4).
 - AppImage catalog feed is cached on disk for 24h with offline fallback
@@ -78,9 +78,9 @@ workflows permission and re-push. Until then, the workflows inherited from
 `main` still run the Python builds/tests and do not trigger on this branch.
 
 - The publish job is gated to version tags or manual dispatch, so a branch
-  push cannot overwrite the v1.0.0 release assets.
-- Native packages are now architecture-specific: `pacify_1.0.0_amd64.deb`,
-  `pacify-1.0.0-1.x86_64.rpm`, `pacify-1.0.0-1-x86_64.pkg.tar.zst`
+  push cannot overwrite the current release assets.
+- Native packages are now architecture-specific: `pacify_1.1.0_amd64.deb`,
+  `pacify-1.1.0-1.x86_64.rpm`, `pacify-1.1.0-1-x86_64.pkg.tar.zst`
   (previously `all`/`noarch`/`any`).
 - Python/Tk runtime dependencies are gone; GUI runtime libraries are declared
   instead. `tests.yml` now runs `cargo test` on Linux/Windows/macOS.
@@ -103,3 +103,42 @@ workflows permission and re-push. Until then, the workflows inherited from
   differ slightly under egui; wording and flows are preserved.
 - No licence was declared in the Python repo (RPM spec said `Unknown`,
   PKGBUILD `custom`), so `Cargo.toml` deliberately declares none either.
+
+## v1.1.0: startup-hang fix + honest performance notes
+
+Field report on v1.0.0 (Acer Aspire 5742Z, Linux Mint): the Rust build
+"wasn't any faster" and on one launch never opened at all in an hour.
+Diagnosis and fixes:
+
+- **Missing dependency:** the .deb did not declare `libxkbcommon-x11-0`
+  (rpm/arch equivalents also missing). Without it the GUI dies before any
+  window appears, invisibly from a desktop menu. Now declared in all three
+  package formats, alongside `libx11`.
+- **Window first:** v1.0.0 ran sequential manager readiness probes inside
+  the app constructor, before the first frame (Flatpak `remote-list` with a
+  30s timeout, Python venv probe 10s, and every probe twice via setup
+  checks). One slow/hung probe = no window. v1.1.0 does zero subprocess
+  work before the first frame; detection runs in parallel in the
+  background (Flatpak timeout 5s), each probe once, and the UI shows
+  "Detecting package sources…" until it lands. Settings/action refreshes
+  are async too.
+- **Diagnostics:** every startup stage (launch, first frame, per-manager
+  probe timings, panics, render failures) is logged to
+  `~/.local/state/pacify/startup.log`; `pacify doctor` prints per-manager
+  ready/installed timings. If hardware GL fails, the GUI retries once with
+  software rendering.
+- **Search:** v1.0.0 enriched metadata (3s network budget) after *every*
+  manager chunk before displaying, ran `installed()` before `search()`
+  sequentially per manager, and checked installed names with a linear
+  scan — so first results could be slower than Python. v1.1.0 streams raw
+  chunks immediately, enriches once at the end (like Python), runs
+  installed+search concurrently with a HashSet, caches installed names
+  for 60s, groups results in O(n), indexes AppStream metadata in a
+  HashMap (no lock held during lookup), and no longer clones whole
+  installed/updates/discover groups every frame.
+- **Honest limits:** searches remain bound by the package managers
+  themselves (apt-cache, npm, flatpak subprocesses and network metadata),
+  so total search time on a given machine is mostly theirs, in any
+  language. The wins are startup (window immediately), first results
+  (streamed raw), and repeat searches (caches) — not magic. "Rewritten in
+  Rust" is the claim; "faster" only where measured.

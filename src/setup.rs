@@ -86,11 +86,18 @@ fn native_command_key(manager: &Manager) -> &str {
     }
 }
 
+#[allow(dead_code)] // kept as the simple entry point; startup uses can_setup_known
 pub fn can_setup(manager: &Manager, distribution: &Distribution) -> bool {
+    can_setup_known(manager, distribution, manager.ready())
+}
+
+/// Like `can_setup`, but takes an already-computed readiness result so
+/// startup detection does not run each manager's probe twice.
+pub fn can_setup_known(manager: &Manager, distribution: &Distribution, ready: bool) -> bool {
     if !manager.compatible() {
         return false;
     }
-    if manager.ready() && manager.name() != "Flatpak" {
+    if ready && manager.name() != "Flatpak" {
         return false;
     }
     if manager.name() == "Flatpak" && manager.available() {

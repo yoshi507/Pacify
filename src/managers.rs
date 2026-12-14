@@ -178,23 +178,40 @@ simple_manager!(
 );
 
 impl AptManager {
-    fn version(&self, name: &str) -> String {
-        let Ok(result) = run(
-            &argv(&["apt-cache", "policy", name]),
-            &RunOptions::new().check(false),
-        ) else {
-            return String::new();
+    /// One batched `apt-cache policy pkg1 pkg2 ...` call for every search
+    /// result (v1.0.0 spawned up to 50 parallel policy processes).
+    fn versions(&self, names: &[String]) -> HashMap<String, String> {
+        let mut command = argv(&["apt-cache", "policy", "--"]);
+        command.extend(names.iter().cloned());
+        let Ok(result) = run(&command, &RunOptions::new().check(false)) else {
+            return HashMap::new();
         };
-        for line in result.stdout.lines() {
-            if line.trim().starts_with("Candidate:") {
-                return line
-                    .split_once(':')
-                    .map(|(_, v)| v.trim().to_string())
-                    .unwrap_or_default();
+        parse_apt_policy(&result.stdout)
+    }
+}
+
+/// Parse multi-package `apt-cache policy` output:
+/// ```text
+/// firefox:
+///   Installed: (none)
+///   Candidate: 140.0
+/// ```
+pub fn parse_apt_policy(text: &str) -> HashMap<String, String> {
+    let mut versions = HashMap::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            current = line.trim().strip_suffix(':').map(|s| s.trim().to_string());
+        } else if let (Some(name), Some((_, value))) =
+            (&current, line.trim().split_once("Candidate:"))
+        {
+            let value = value.trim();
+            if value != "(none)" && !value.is_empty() {
+                versions.insert(name.clone(), value.to_string());
             }
         }
-        String::new()
     }
+    versions
 }
 
 impl PackageManager for AptManager {
@@ -207,21 +224,12 @@ impl PackageManager for AptManager {
         )?;
         let mut packages = dash_packages(self.name(), &result.stdout);
         packages.truncate(50);
-        // Speed: Python looked up each candidate version sequentially
-        // (up to 50 subprocesses in a row). Do them in parallel.
         let names: Vec<String> = packages.iter().map(|p| p.name.clone()).collect();
-        let versions: Vec<String> = std::thread::scope(|scope| {
-            let handles: Vec<_> = names
-                .iter()
-                .map(|name| scope.spawn(|| self.version(name)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap_or_default())
-                .collect()
-        });
-        for (package, version) in packages.iter_mut().zip(versions) {
-            package.version = version;
+        let versions = self.versions(&names);
+        for package in packages.iter_mut() {
+            if let Some(version) = versions.get(&package.name) {
+                package.version = version.clone();
+            }
         }
         Ok(packages)
     }
@@ -924,7 +932,7 @@ impl PackageManager for FlatpakManager {
         }
         run(
             &argv(&["flatpak", "remote-list", "--columns=name"]),
-            &RunOptions::new().check(false).timeout(30),
+            &RunOptions::new().check(false).timeout(5),
         )
         .map(|result| result.returncode == 0 && !result.stdout.trim().is_empty())
         .unwrap_or(false)
@@ -2539,6 +2547,14 @@ mod tests {
         assert!(!valid_package_name("-rf"));
         assert!(!valid_package_name("a b"));
         assert!(!valid_package_name("a;rm"));
+    }
+
+    #[test]
+    fn parses_batched_apt_policy() {
+        let text = "firefox:\n  Installed: (none)\n  Candidate: 140.0.1\n  Version table:\n     140.0.1 500\nvlc:\n  Installed: 3.0.20\n  Candidate: (none)\n";
+        let versions = parse_apt_policy(text);
+        assert_eq!(versions.get("firefox").map(|s| s.as_str()), Some("140.0.1"));
+        assert!(!versions.contains_key("vlc"));
     }
 
     #[test]

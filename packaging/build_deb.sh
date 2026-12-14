@@ -2,7 +2,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-version=1.0.0
+version=1.1.0
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
 
 command -v cargo >/dev/null 2>&1 || {

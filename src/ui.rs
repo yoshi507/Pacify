@@ -9,7 +9,7 @@
 //! instead of waiting for the slowest source, and icons are decoded once
 //! and cached as GPU textures.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui;
@@ -71,6 +71,13 @@ enum JobResult {
         finished_managers: usize,
         total_managers: usize,
         total_results: usize,
+        /// False for raw streamed chunks; true for the final chunk after
+        /// the single metadata-enrichment pass.
+        enriched: bool,
+    },
+    Caches {
+        ready: Vec<bool>,
+        setup: Vec<bool>,
     },
     Installed {
         groups: Vec<(usize, Vec<Package>)>,
@@ -173,6 +180,50 @@ pub struct PacifyApp {
     icon_cache: HashMap<String, Option<std::path::PathBuf>>,
     ready_cache: Vec<bool>,
     setup_cache: Vec<bool>,
+    /// True while background manager detection is running. The window is
+    /// already open; search enables when detection lands.
+    detecting: bool,
+    first_frame_logged: bool,
+}
+
+/// Installed-package names per manager, cached for 60s so repeated searches
+/// do not re-list every installed package (v1.0.0 did, per manager, per
+/// search, before searching).
+static INSTALLED_CACHE: std::sync::Mutex<
+    Option<HashMap<String, (std::time::Instant, HashSet<String>)>>,
+> = std::sync::Mutex::new(None);
+
+fn installed_names(manager: &Manager) -> HashSet<String> {
+    {
+        let guard = INSTALLED_CACHE.lock().unwrap();
+        if let Some(cache) = guard.as_ref() {
+            if let Some((at, names)) = cache.get(manager.name()) {
+                if at.elapsed() < std::time::Duration::from_secs(60) {
+                    return names.clone();
+                }
+            }
+        }
+    }
+    let names: HashSet<String> = manager
+        .installed()
+        .map(|packages| {
+            packages
+                .iter()
+                .flat_map(|pkg| {
+                    [
+                        pkg.name.to_lowercase(),
+                        manager.package_identifier(pkg).to_lowercase(),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut guard = INSTALLED_CACHE.lock().unwrap();
+    guard.get_or_insert_with(HashMap::new).insert(
+        manager.name().to_string(),
+        (std::time::Instant::now(), names.clone()),
+    );
+    names
 }
 
 impl PacifyApp {
@@ -183,12 +234,13 @@ impl PacifyApp {
             .filter(|manager| manager.compatible())
             .collect();
         let (sender, receiver) = channel();
+        let manager_count = managers.len();
         let mut app = Self {
             distribution,
             managers,
             page: Page::Discover,
             dark: load_theme(),
-            status: "Ready".to_string(),
+            status: "Detecting package sources…".to_string(),
             busy: false,
             sender,
             receiver,
@@ -206,20 +258,65 @@ impl PacifyApp {
             dialog: None,
             textures: HashMap::new(),
             icon_cache: HashMap::new(),
-            ready_cache: Vec::new(),
-            setup_cache: Vec::new(),
+            ready_cache: vec![false; manager_count],
+            setup_cache: vec![false; manager_count],
+            detecting: false,
+            first_frame_logged: false,
         };
-        app.refresh_caches();
+        // Window first (v1.1.0): NO subprocess work before the first frame.
+        // v1.0.0 ran sequential manager probes here (Flatpak 30s timeout,
+        // Python venv 10s, each probe twice), so one slow/hung probe meant
+        // the window never appeared. Detection now runs in parallel in the
+        // background and lands via JobResult::Caches.
+        paths::log_startup("app created; starting background manager detection");
+        app.refresh_caches_async();
         app
     }
 
-    fn refresh_caches(&mut self) {
-        self.ready_cache = self.managers.iter().map(|m| m.ready()).collect();
-        self.setup_cache = self
-            .managers
-            .iter()
-            .map(|m| setup::can_setup(m, &self.distribution))
-            .collect();
+    fn refresh_caches_async(&mut self) {
+        if self.detecting {
+            return;
+        }
+        self.detecting = true;
+        let managers = self.managers.clone();
+        let distribution = self.distribution.clone();
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            // Probe every manager in parallel, once each.
+            let ready: Vec<bool> = std::thread::scope(|scope| {
+                let handles: Vec<_> = managers
+                    .iter()
+                    .map(|manager| {
+                        scope.spawn(move || {
+                            let probe_started = std::time::Instant::now();
+                            let ready = manager.ready();
+                            paths::log_startup(&format!(
+                                "manager {} ready={} in {}ms",
+                                manager.name(),
+                                ready,
+                                probe_started.elapsed().as_millis()
+                            ));
+                            ready
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or(false))
+                    .collect()
+            });
+            let setup: Vec<bool> = managers
+                .iter()
+                .zip(&ready)
+                .map(|(manager, ready)| setup::can_setup_known(manager, &distribution, *ready))
+                .collect();
+            paths::log_startup(&format!(
+                "manager detection finished in {}ms",
+                started.elapsed().as_millis()
+            ));
+            let _ = sender.send(JobResult::Caches { ready, setup });
+        });
     }
 
     fn ready_manager_indexes(&self) -> Vec<usize> {
@@ -284,21 +381,14 @@ impl PacifyApp {
                 let index = *index;
                 let query = query.clone();
                 std::thread::spawn(move || {
-                    let installed_names: Vec<String> = manager
-                        .installed()
-                        .map(|packages| {
-                            packages
-                                .iter()
-                                .flat_map(|p| {
-                                    [
-                                        p.name.to_lowercase(),
-                                        manager.package_identifier(p).to_lowercase(),
-                                    ]
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    match manager.search(&query) {
+                    // installed() and search() concurrently (v1.0.0 ran
+                    // installed first, sequentially, then searched).
+                    let (installed_names, search_result) = std::thread::scope(|scope| {
+                        let installed_handle = scope.spawn(|| installed_names(&manager));
+                        let search_result = manager.search(&query);
+                        (installed_handle.join().unwrap_or_default(), search_result)
+                    });
+                    match search_result {
                         Ok(packages) => {
                             let candidates = packages
                                 .into_iter()
@@ -337,26 +427,18 @@ impl PacifyApp {
                     errors.push(error);
                 }
                 all_candidates.extend(candidates);
-                // Enrich the first 40 results with metadata, like Python.
-                let mut enriched = all_candidates.clone();
-                let first: Vec<Package> = enriched
-                    .iter()
-                    .take(40)
-                    .map(|c| c.package.clone())
-                    .collect();
-                let metadata = metadata::lookup_many(&first, &platform);
-                for (index, data) in metadata {
-                    if let Some(candidate) = enriched.get_mut(index) {
-                        data.apply_to(&mut candidate.package);
-                    }
-                }
-                let total_results = enriched.len();
+                // Stream raw results immediately. v1.0.0 ran metadata
+                // enrichment (3s network budget) after EVERY chunk before
+                // showing anything, so first results were slower than the
+                // Python version, which enriched once at the end.
+                let total_results = all_candidates.len();
                 let _ = sender.send(JobResult::SearchChunk {
-                    groups: group_candidates(enriched),
+                    groups: group_candidates(all_candidates.clone()),
                     errors: errors.clone(),
                     finished_managers: finished,
                     total_managers,
                     total_results,
+                    enriched: false,
                 });
             }
             if total_managers == 0 {
@@ -366,8 +448,31 @@ impl PacifyApp {
                     finished_managers: 0,
                     total_managers: 0,
                     total_results: 0,
+                    enriched: true,
                 });
+                return;
             }
+            // Single enrichment pass over the first 40 results, like Python.
+            let first: Vec<Package> = all_candidates
+                .iter()
+                .take(40)
+                .map(|c| c.package.clone())
+                .collect();
+            let metadata = metadata::lookup_many(&first, &platform);
+            for (index, data) in metadata {
+                if let Some(candidate) = all_candidates.get_mut(index) {
+                    data.apply_to(&mut candidate.package);
+                }
+            }
+            let total_results = all_candidates.len();
+            let _ = sender.send(JobResult::SearchChunk {
+                groups: group_candidates(all_candidates),
+                errors,
+                finished_managers: total_managers,
+                total_managers,
+                total_results,
+                enriched: true,
+            });
         });
     }
 
@@ -536,14 +641,23 @@ impl PacifyApp {
     fn poll_results(&mut self, ctx: &egui::Context) {
         while let Ok(result) = self.receiver.try_recv() {
             match result {
+                JobResult::Caches { ready, setup } => {
+                    self.ready_cache = ready;
+                    self.setup_cache = setup;
+                    self.detecting = false;
+                    if !self.busy {
+                        self.status = "Ready".to_string();
+                    }
+                }
                 JobResult::SearchChunk {
                     groups,
                     errors,
                     finished_managers,
                     total_managers,
                     total_results,
+                    enriched,
                 } => {
-                    if finished_managers >= total_managers {
+                    if finished_managers >= total_managers && enriched {
                         self.busy = false;
                         if total_results == 0 {
                             self.discover = DiscoverState::Message(
@@ -565,10 +679,14 @@ impl PacifyApp {
                         }
                     } else {
                         self.discover = DiscoverState::Results(groups);
-                        self.status = format!(
-                            "Searching… {finished_managers}/{total_managers} sources done, \
-                             {total_results} result(s) so far"
-                        );
+                        self.status = if finished_managers >= total_managers {
+                            format!("Found {total_results} result(s); loading details…")
+                        } else {
+                            format!(
+                                "Searching… {finished_managers}/{total_managers} sources done, \
+                                 {total_results} result(s) so far"
+                            )
+                        };
                     }
                 }
                 JobResult::Installed { groups, errors } => {
@@ -606,7 +724,7 @@ impl PacifyApp {
                     self.busy = false;
                     self.status = status;
                     self.detail = None;
-                    self.refresh_caches();
+                    self.refresh_caches_async();
                     match refresh {
                         Page::Installed => {
                             self.installed_loaded = false;
@@ -648,7 +766,7 @@ impl PacifyApp {
                 }
             }
         }
-        if self.busy {
+        if self.busy || self.detecting {
             ctx.request_repaint();
         }
     }
@@ -679,20 +797,22 @@ where
 }
 
 fn group_candidates(candidates: Vec<Candidate>) -> Vec<ResultGroup> {
+    // O(n) via a name -> group index map (v1.0.0 rescanned all groups and
+    // re-lowercased every title for each candidate: O(n^2)).
     let mut groups: Vec<ResultGroup> = Vec::new();
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
     for candidate in candidates {
         let key = candidate.package.name.to_lowercase();
-        if let Some(group) = groups
-            .iter_mut()
-            .find(|group| group.title.to_lowercase() == key)
-        {
-            group.candidates.push(candidate);
-        } else {
-            groups.push(ResultGroup {
-                title: candidate.package.name.clone(),
-                candidates: vec![candidate],
-                selected: 0,
-            });
+        match index_by_key.get(&key) {
+            Some(&index) => groups[index].candidates.push(candidate),
+            None => {
+                index_by_key.insert(key, groups.len());
+                groups.push(ResultGroup {
+                    title: candidate.package.name.clone(),
+                    candidates: vec![candidate],
+                    selected: 0,
+                });
+            }
         }
     }
     groups
@@ -725,6 +845,10 @@ fn save_theme(dark: bool) -> Result<(), String> {
 
 impl eframe::App for PacifyApp {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.first_frame_logged {
+            self.first_frame_logged = true;
+            paths::log_startup("first frame rendered (window open)");
+        }
         let ctx = root_ui.ctx().clone();
         self.poll_results(&ctx);
         let theme = theme(self.dark);
@@ -781,7 +905,7 @@ impl eframe::App for PacifyApp {
                         match page {
                             Page::Installed if !self.installed_loaded => self.load_installed(),
                             Page::Updates if !self.updates_loaded => self.load_updates(),
-                            Page::Settings => self.refresh_caches(),
+                            Page::Settings => self.refresh_caches_async(),
                             _ => {}
                         }
                     }
@@ -932,7 +1056,11 @@ impl PacifyApp {
             self.do_search();
         }
 
-        match &mut self.discover {
+        // Take the state out so rendering can borrow self for icons
+        // without cloning every group each frame.
+        let mut discover = std::mem::replace(&mut self.discover, DiscoverState::Home);
+        let mut find_app: Option<String> = None;
+        match &mut discover {
             DiscoverState::Home => {
                 section_heading(ui, theme, "Recommended apps", 0);
                 let categories: &[(&str, &[&str])] = &[
@@ -992,10 +1120,7 @@ impl PacifyApp {
                     .size(9.0)
                     .color(theme.muted),
                 );
-                if let Some(app) = find {
-                    self.query = app;
-                    self.do_search();
-                }
+                find_app = find;
             }
             DiscoverState::Message(message) => {
                 ui.label(RichText::new(message.clone()).size(10.0).color(theme.muted));
@@ -1003,10 +1128,11 @@ impl PacifyApp {
             DiscoverState::Results(groups) => {
                 let mut action: Option<Candidate> = None;
                 let mut detail: Option<(Package, usize)> = None;
-                // Clone group data for rendering to avoid borrow conflicts
-                // with icon texture loading.
-                let groups_snapshot = groups.clone();
-                for (group_index, group) in groups_snapshot.iter().enumerate() {
+                let mut select: Option<(usize, usize)> = None;
+                // Render from the taken groups (no per-frame clone of every
+                // candidate); selection changes write back into `groups`.
+                let mut groups_taken = std::mem::take(groups);
+                for (group_index, group) in groups_taken.iter().enumerate() {
                     let first = &group.candidates[0];
                     let selected = &group.candidates[group.selected];
                     card(ui, theme, |ui| {
@@ -1071,14 +1197,9 @@ impl PacifyApp {
                                                 )
                                                 .clicked()
                                             {
-                                                if let DiscoverState::Results(groups) =
-                                                    &mut self.discover
-                                                {
-                                                    if let Some(group) = groups.get_mut(group_index)
-                                                    {
-                                                        group.selected = candidate_index;
-                                                    }
-                                                }
+                                                // Selection is applied after the
+                                                // render loop via `select`.
+                                                select = Some((group_index, candidate_index));
                                             }
                                         }
                                     });
@@ -1086,6 +1207,12 @@ impl PacifyApp {
                         });
                     });
                 }
+                if let Some((group_index, candidate_index)) = select {
+                    if let Some(group) = groups_taken.get_mut(group_index) {
+                        group.selected = candidate_index;
+                    }
+                }
+                *groups = groups_taken;
                 if let Some((package, manager_index)) = detail {
                     self.open_detail(package, manager_index);
                 }
@@ -1100,6 +1227,11 @@ impl PacifyApp {
                     }
                 }
             }
+        }
+        self.discover = discover;
+        if let Some(app) = find_app {
+            self.query = app;
+            self.do_search();
         }
     }
 
@@ -1141,13 +1273,14 @@ impl PacifyApp {
         if !self.installed_loaded && !self.busy {
             self.load_installed();
         }
-        let groups = self.installed_groups.clone();
+        let groups = std::mem::take(&mut self.installed_groups);
         if groups.iter().all(|(_, packages)| packages.is_empty()) && self.installed_loaded {
             ui.label(
                 RichText::new("No installed applications were reported by the available sources.")
                     .size(10.0)
                     .color(theme.muted),
             );
+            self.installed_groups = groups;
             return;
         }
         let mut remove: Option<(Package, usize)> = None;
@@ -1212,6 +1345,7 @@ impl PacifyApp {
                 });
             }
         }
+        self.installed_groups = groups;
         if let Some((package, manager_index)) = detail {
             self.open_detail(package, manager_index);
         }
@@ -1237,7 +1371,7 @@ impl PacifyApp {
         if !self.updates_loaded && !self.busy {
             self.load_updates();
         }
-        let groups = self.update_groups.clone();
+        let groups = std::mem::take(&mut self.update_groups);
         let total: usize = groups.iter().map(|(_, updates)| updates.len()).sum();
         if total == 0 && self.updates_loaded {
             ui.label(
@@ -1305,6 +1439,7 @@ impl PacifyApp {
                 .color(theme.muted),
             );
         }
+        self.update_groups = groups;
         if let Some((package, manager_index)) = detail {
             self.open_detail(package, manager_index);
         }
@@ -1938,10 +2073,21 @@ fn find_in_apps_dirs(
 }
 
 pub fn run_gui() -> Result<(), String> {
+    // Startup diagnostics: every stage lands in
+    // ~/.local/state/pacify/startup.log so a "never opened" report names
+    // the failing stage instead of guessing. Panics are logged too (a
+    // desktop-menu launch has no terminal to show them).
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        paths::log_startup(&format!("PANIC: {info}"));
+        default_hook(info);
+    }));
+    paths::log_startup("gui launch requested");
     #[cfg(unix)]
     {
         // The UI must never run as root, exactly as in Python.
         if unsafe { libc_geteuid() } == 0 {
+            paths::log_startup("refusing to run as root");
             return Err(
                 "Pacify must not be run as root. Start it as your desktop user; \
                  system package changes will request authorization when needed."
@@ -1949,19 +2095,47 @@ pub fn run_gui() -> Result<(), String> {
             );
         }
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Pacify")
-            .with_inner_size([1080.0, 730.0])
-            .with_min_inner_size([760.0, 540.0]),
-        ..Default::default()
+    let make_options = |software: bool| {
+        let mut options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title("Pacify")
+                .with_inner_size([1080.0, 730.0])
+                .with_min_inner_size([760.0, 540.0]),
+            ..Default::default()
+        };
+        if software {
+            options.glow_options.hardware_acceleration =
+                eframe::egui_glow::HardwareAcceleration::Off;
+        }
+        options
     };
-    eframe::run_native(
+    paths::log_startup("calling run_native (hardware rendering)");
+    match eframe::run_native(
         "Pacify",
-        options,
+        make_options(false),
         Box::new(|_cc| Ok(Box::new(PacifyApp::new()))),
-    )
-    .map_err(|e| e.to_string())
+    ) {
+        Ok(()) => {
+            paths::log_startup("gui exited normally");
+            Ok(())
+        }
+        Err(error) => {
+            // Old-Intel insurance: if GL context creation fails, retry once
+            // with software rendering instead of dying invisibly.
+            paths::log_startup(&format!(
+                "run_native failed ({error}); retrying with software rendering"
+            ));
+            eframe::run_native(
+                "Pacify",
+                make_options(true),
+                Box::new(|_cc| Ok(Box::new(PacifyApp::new()))),
+            )
+            .map_err(|e| {
+                paths::log_startup(&format!("software-render retry also failed: {e}"));
+                format!("{e} (see {})", paths::startup_log_path().display())
+            })
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -1970,4 +2144,30 @@ unsafe fn libc_geteuid() -> u32 {
         fn geteuid() -> u32;
     }
     geteuid()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(name: &str, manager_index: usize) -> Candidate {
+        Candidate {
+            package: Package::new("APT", name),
+            manager_index,
+            installed: false,
+        }
+    }
+
+    #[test]
+    fn grouping_is_case_insensitive_and_ordered() {
+        let groups = group_candidates(vec![
+            candidate("Firefox", 0),
+            candidate("vlc", 0),
+            candidate("firefox", 1),
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].title, "Firefox");
+        assert_eq!(groups[0].candidates.len(), 2);
+        assert_eq!(groups[1].title, "vlc");
+    }
 }

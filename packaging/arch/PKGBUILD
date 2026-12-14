@@ -1,11 +1,11 @@
 pkgname=pacify
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Lightweight desktop application for managing packages across Linux package managers"
 arch=('x86_64')
 url="https://github.com/yoshi507/Pacify"
 license=('custom')
-depends=('polkit' 'libxkbcommon' 'wayland' 'mesa')
+depends=('polkit' 'libxkbcommon' 'libxkbcommon-x11' 'libx11' 'wayland' 'mesa')
 makedepends=('rust')
 # Arch's LTO + lld combination drops the static aws-lc archive at link time
 # (undefined aws_lc_* symbols); disable LTO for this package.

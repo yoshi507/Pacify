@@ -64,16 +64,19 @@ sudo apt install ./dist/pacify_*.deb
 
 The `.deb` installs the native binary, a desktop launcher, and its icon. It is
 an `amd64` package (the Python version was architecture-independent) and
-declares `pkexec` plus the GUI runtime libraries as dependencies.
+declares `pkexec` plus the GUI runtime libraries as dependencies
+(including `libxkbcommon-x11-0`, whose absence in v1.0.0 could stop the
+window opening at all). If Pacify does not open, run `pacify doctor` and
+check `~/.local/state/pacify/startup.log`.
 
 ## Download installers
 
 The GitHub release includes direct installer files for all supported desktop
 platforms:
 
-- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.0.0_amd64.deb`)
-- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.0.0-1.x86_64.rpm`)
-- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.0.0-1-x86_64.pkg.tar.zst`)
+- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.1.0_amd64.deb`)
+- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.1.0-1.x86_64.rpm`)
+- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.1.0-1-x86_64.pkg.tar.zst`)
 - Any Linux distribution with Flatpak: `.flatpak` (install with `flatpak install --user ./Pacify.flatpak`)
 - Windows: `.exe`
 - macOS: `.dmg`
@@ -89,7 +92,7 @@ GitHub Actions. Open the repository's **Actions** tab and select
 `packaging/github-workflows/` on this branch until it is moved into
 `.github/workflows/` — see RUST_REWRITE.md) runs on pushes to `main` and
 `rust-rewrite`, version tags beginning with `v`, or manual dispatch. Branch
-pushes only produce workflow artifacts; publishing installers to the v1.0.0
+pushes only produce workflow artifacts; publishing installers to the v1.1.0
 release happens only for version tags or a manual dispatch.
 
 Each successful run publishes six downloadable artifacts:

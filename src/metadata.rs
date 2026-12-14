@@ -639,29 +639,45 @@ struct AppStreamEntry {
     metadata: Metadata,
 }
 
-static APPSTREAM: Mutex<Option<Vec<AppStreamEntry>>> = Mutex::new(None);
+/// O(1) index by lowercased id/pkgname/name. v1.0.0 linearly scanned every
+/// entry (allocating a lowercase copy per id) while holding the global
+/// lock, serialising all metadata workers behind each lookup.
+static APPSTREAM: Mutex<Option<std::sync::Arc<HashMap<String, Metadata>>>> = Mutex::new(None);
+
+fn appstream_index() -> std::sync::Arc<HashMap<String, Metadata>> {
+    let mut guard = APPSTREAM.lock().unwrap();
+    guard
+        .get_or_insert_with(|| {
+            let mut map: HashMap<String, Metadata> = HashMap::new();
+            for entry in build_appstream_index() {
+                for id in &entry.ids {
+                    map.entry(id.to_lowercase())
+                        .or_insert_with(|| entry.metadata.clone());
+                }
+                if !entry.name.is_empty() {
+                    map.entry(entry.name.to_lowercase())
+                        .or_insert_with(|| entry.metadata.clone());
+                }
+            }
+            std::sync::Arc::new(map)
+        })
+        .clone()
+}
 
 fn appstream_lookup(package: &Package) -> Option<Metadata> {
-    let mut guard = APPSTREAM.lock().unwrap();
-    let index = guard.get_or_insert_with(build_appstream_index);
-    let wanted: Vec<String> = [
+    let index = appstream_index();
+    for wanted in [
         package.name.to_lowercase(),
         package.source.clone().unwrap_or_default().to_lowercase(),
         package.name.rsplit('.').next().unwrap_or("").to_lowercase(),
-    ]
-    .into_iter()
-    .filter(|s| !s.is_empty())
-    .collect();
-    index
-        .iter()
-        .find(|entry| {
-            entry
-                .ids
-                .iter()
-                .any(|id| wanted.contains(&id.to_lowercase()))
-                || entry.name.to_lowercase() == package.name.to_lowercase()
-        })
-        .map(|entry| entry.metadata.clone())
+    ] {
+        if !wanted.is_empty() {
+            if let Some(metadata) = index.get(&wanted) {
+                return Some(metadata.clone());
+            }
+        }
+    }
+    None
 }
 
 fn build_appstream_index() -> Vec<AppStreamEntry> {
