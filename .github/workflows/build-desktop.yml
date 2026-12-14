@@ -20,12 +20,12 @@ jobs:
     name: Windows EXE
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build EXE
         shell: pwsh
         run: ./packaging/build_windows.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Windows-EXE
           path: dist/windows/Pacify.exe
@@ -35,13 +35,13 @@ jobs:
     name: macOS DMG
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build DMG
         run: |
           chmod +x packaging/build_macos.sh
           ./packaging/build_macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pacify-macOS-DMG
           path: dist/Pacify.dmg
@@ -51,7 +51,7 @@ jobs:
     name: Linux DEB
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build DEB
         run: |
@@ -59,7 +59,7 @@ jobs:
           sudo apt-get install -y dpkg-dev pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
           chmod +x packaging/build_deb.sh
           ./packaging/build_deb.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-DEB
           path: dist/pacify_1.0.0_amd64.deb
@@ -69,7 +69,7 @@ jobs:
     name: Linux Flatpak
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Flatpak build tools
         run: |
@@ -87,7 +87,7 @@ jobs:
           flatpak-builder --user --force-clean --default-branch=main --install-deps-from=flathub --repo=dist/flatpak-repo dist/flatpak-build packaging/flatpak/com.pacify.Pacify.yml
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo dist/flatpak-repo dist/Pacify.flatpak com.pacify.Pacify main
           test -s dist/Pacify.flatpak
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-Flatpak
           path: dist/Pacify.flatpak
@@ -97,7 +97,7 @@ jobs:
     name: Fedora RPM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build RPM
         run: |
@@ -110,7 +110,7 @@ jobs:
           mkdir -p dist
           cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm dist/
           test -s dist/pacify-1.0.0-1.x86_64.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-RPM
           path: dist/pacify-1.0.0-1.x86_64.rpm
@@ -120,7 +120,7 @@ jobs:
     name: Arch Linux package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build Arch package in Arch Linux
         run: |
           mkdir -p "$RUNNER_TEMP/pacify-arch"
@@ -136,7 +136,7 @@ jobs:
           mkdir -p dist
           cp "$RUNNER_TEMP"/pacify-arch/*.pkg.tar.zst dist/
           test -s dist/pacify-1.0.0-1-x86_64.pkg.tar.zst
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-Arch
           path: dist/pacify-1.0.0-1-x86_64.pkg.tar.zst
@@ -156,27 +156,27 @@ jobs:
       - linux-rpm
       - linux-arch
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Pacify-Windows-EXE
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Pacify-macOS-DMG
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Pacify-Linux-DEB
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Pacify-Linux-Flatpak
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Pacify-Linux-RPM
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Pacify-Linux-Arch
           path: release-assets
