@@ -128,7 +128,7 @@ jobs:
           tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.1.0.tar.gz" --transform='s,^,pacify-1.1.0/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           docker run --rm -v "$RUNNER_TEMP/pacify-arch:/build" archlinux:latest bash -lc '
             pacman -Syu --noconfirm
-            pacman -S --noconfirm --needed base-devel rust polkit libxkbcommon wayland mesa libx11
+            pacman -S --noconfirm --needed base-devel rust polkit libxkbcommon libxkbcommon-x11 wayland mesa libx11
             useradd -m builder
             chown -R builder:builder /build
             su builder -c "cd /build && makepkg --noconfirm --cleanbuild"
