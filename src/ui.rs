@@ -2072,6 +2072,27 @@ fn find_in_apps_dirs(
     None
 }
 
+/// Log the GL vendor/renderer/version actually in use, so a
+/// "never opened" or garbled-window report from old hardware
+/// (e.g. Intel Ironlake, OpenGL 2.1) names the driver involved.
+fn log_gl_info(cc: &eframe::CreationContext<'_>) {
+    if let Some(gl) = &cc.gl {
+        use eframe::egui_glow::glow::HasContext as _;
+        let (vendor, renderer, version) = unsafe {
+            (
+                gl.get_parameter_string(eframe::egui_glow::glow::VENDOR),
+                gl.get_parameter_string(eframe::egui_glow::glow::RENDERER),
+                gl.get_parameter_string(eframe::egui_glow::glow::VERSION),
+            )
+        };
+        paths::log_startup(&format!(
+            "GL vendor={vendor} renderer={renderer} version={version}"
+        ));
+    } else {
+        paths::log_startup("GL context unavailable in creation callback");
+    }
+}
+
 pub fn run_gui() -> Result<(), String> {
     // Startup diagnostics: every stage lands in
     // ~/.local/state/pacify/startup.log so a "never opened" report names
@@ -2109,11 +2130,34 @@ pub fn run_gui() -> Result<(), String> {
         }
         options
     };
+    // The launcher wrapper sets PACIFY_SOFTWARE_RENDER=1 on its retry
+    // (and users can set it manually on old-GL machines).
+    let force_software = std::env::var("PACIFY_SOFTWARE_RENDER")
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    if force_software {
+        paths::log_startup("PACIFY_SOFTWARE_RENDER=1: software rendering from the start");
+        return eframe::run_native(
+            "Pacify",
+            make_options(true),
+            Box::new(|cc| {
+                log_gl_info(cc);
+                Ok(Box::new(PacifyApp::new()))
+            }),
+        )
+        .map_err(|e| {
+            paths::log_startup(&format!("software-render launch failed: {e}"));
+            format!("{e} (see {})", paths::startup_log_path().display())
+        });
+    }
     paths::log_startup("calling run_native (hardware rendering)");
     match eframe::run_native(
         "Pacify",
         make_options(false),
-        Box::new(|_cc| Ok(Box::new(PacifyApp::new()))),
+        Box::new(|cc| {
+            log_gl_info(cc);
+            Ok(Box::new(PacifyApp::new()))
+        }),
     ) {
         Ok(()) => {
             paths::log_startup("gui exited normally");
@@ -2128,7 +2172,10 @@ pub fn run_gui() -> Result<(), String> {
             eframe::run_native(
                 "Pacify",
                 make_options(true),
-                Box::new(|_cc| Ok(Box::new(PacifyApp::new()))),
+                Box::new(|cc| {
+                    log_gl_info(cc);
+                    Ok(Box::new(PacifyApp::new()))
+                }),
             )
             .map_err(|e| {
                 paths::log_startup(&format!("software-render retry also failed: {e}"));

@@ -49,35 +49,41 @@ jobs:
 
   linux-deb:
     name: Linux DEB
-    runs-on: ubuntu-latest
+    # Pinned to 22.04 (glibc 2.35), never a floating latest runner:
+    # v1.1.0 required GLIBC_2.43 and the loader killed it before
+    # main() on Linux Mint (glibc 2.39) -- window never opened.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build DEB
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-          chmod +x packaging/build_deb.sh
+          sudo apt-get install -y dpkg-dev binutils pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          chmod +x packaging/build_deb.sh packaging/check_glibc.sh packaging/pacify-launcher.sh
           ./packaging/build_deb.sh
       - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-DEB
-          path: dist/pacify_1.1.0_amd64.deb
+          path: dist/pacify_1.1.1_amd64.deb
           if-no-files-found: error
 
   linux-flatpak:
     name: Linux Flatpak
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Flatpak build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y flatpak flatpak-builder binutils pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Build self-contained Linux app
         run: |
+          export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=x86-64"
           cargo build --release --locked
+          chmod +x packaging/check_glibc.sh
+          ./packaging/check_glibc.sh target/release/pacify 2.35
           mkdir -p dist/flatpak-app
           install -m 0755 target/release/pacify dist/flatpak-app/pacify
           test -x dist/flatpak-app/pacify
@@ -95,37 +101,37 @@ jobs:
 
   linux-rpm:
     name: Fedora RPM
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build RPM
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y rpm binutils pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
           mkdir -p "$HOME/rpmbuild/SOURCES" "$HOME/rpmbuild/SPECS"
-          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.1.0.tar.gz" --transform='s,^,pacify-1.1.0/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
+          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.1.1.tar.gz" --transform='s,^,pacify-1.1.1/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           cp packaging/rpm/pacify.spec "$HOME/rpmbuild/SPECS/pacify.spec"
           rpmbuild -bb "$HOME/rpmbuild/SPECS/pacify.spec"
           mkdir -p dist
           cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm dist/
-          test -s dist/pacify-1.1.0-1.x86_64.rpm
+          test -s dist/pacify-1.1.1-1.x86_64.rpm
       - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-RPM
-          path: dist/pacify-1.1.0-1.x86_64.rpm
+          path: dist/pacify-1.1.1-1.x86_64.rpm
           if-no-files-found: error
 
   linux-arch:
     name: Arch Linux package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: Build Arch package in Arch Linux
         run: |
           mkdir -p "$RUNNER_TEMP/pacify-arch"
           cp packaging/arch/PKGBUILD "$RUNNER_TEMP/pacify-arch/PKGBUILD"
-          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.1.0.tar.gz" --transform='s,^,pacify-1.1.0/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
+          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.1.1.tar.gz" --transform='s,^,pacify-1.1.1/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           docker run --rm -v "$RUNNER_TEMP/pacify-arch:/build" archlinux:latest bash -lc '
             pacman -Syu --noconfirm
             pacman -S --noconfirm --needed base-devel rust polkit libxkbcommon libxkbcommon-x11 wayland mesa libx11
@@ -135,19 +141,19 @@ jobs:
           '
           mkdir -p dist
           cp "$RUNNER_TEMP"/pacify-arch/*.pkg.tar.zst dist/
-          test -s dist/pacify-1.1.0-1-x86_64.pkg.tar.zst
+          test -s dist/pacify-1.1.1-1-x86_64.pkg.tar.zst
       - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-Arch
-          path: dist/pacify-1.1.0-1-x86_64.pkg.tar.zst
+          path: dist/pacify-1.1.1-1-x86_64.pkg.tar.zst
           if-no-files-found: error
 
   publish-release-installers:
-    name: Publish direct installers to v1.1.0
+    name: Publish direct installers to v1.1.1
     # Branch pushes (including rust-edition) only build artifacts. Publishing
-    # to the v1.1.0 release happens for version tags or a manual dispatch.
+    # to the v1.1.1 release happens for version tags or a manual dispatch.
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - windows-exe
       - macos-dmg
@@ -186,18 +192,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in Pacify.exe Pacify.dmg pacify_1.1.0_amd64.deb Pacify.flatpak pacify-1.1.0-1.x86_64.rpm pacify-1.1.0-1-x86_64.pkg.tar.zst; do
+          for file in Pacify.exe Pacify.dmg pacify_1.1.1_amd64.deb Pacify.flatpak pacify-1.1.1-1.x86_64.rpm pacify-1.1.1-1-x86_64.pkg.tar.zst; do
             test -s "release-assets/$file"
           done
-          gh release view v1.1.0 --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
-            gh release create v1.1.0 --repo "${GITHUB_REPOSITORY}" --target rust-edition \
-              --title "Pacify v1.1.0 (Rust edition)" \
-              --notes "Startup-hang fix: window opens immediately, manager detection runs in the background, missing libxkbcommon-x11 dependency added. Search streams raw results instantly and enriches metadata once. New: pacify doctor + startup log. Python version remains on main."
-          gh release upload v1.1.0 release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+          gh release view v1.1.1 --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
+            gh release create v1.1.1 --repo "${GITHUB_REPOSITORY}" --target rust-edition \
+              --title "Pacify v1.1.1 (Rust edition)" \
+              --notes "glibc fix: v1.1.0 was built on a floating latest runner and required GLIBC_2.43, so it never opened on Linux Mint (glibc 2.39). Linux builds are now pinned to ubuntu-22.04 (glibc 2.35) with a CI symbol gate, baseline x86-64 CPU, and a launcher wrapper that logs failures, retries with software rendering, and shows an error dialog instead of dying invisibly. Python version remains on main."
+          gh release upload v1.1.1 release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
 
-          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.1.0" --jq '.id')
+          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.1.1" --jq '.id')
           gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" --paginate \
-            --jq '.[] | select(.name != "pacify_1.1.0_amd64.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.1.0-1.x86_64.rpm" and .name != "pacify-1.1.0-1-x86_64.pkg.tar.zst") | .id' |
+            --jq '.[] | select(.name != "pacify_1.1.1_amd64.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.1.1-1.x86_64.rpm" and .name != "pacify-1.1.1-1-x86_64.pkg.tar.zst") | .id' |
           while read -r asset_id; do
             [ -n "$asset_id" ] || continue
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"

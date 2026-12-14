@@ -1,10 +1,11 @@
 Package: pacify
-Version: 1.1.0
+Version: 1.1.1
 Section: admin
 Priority: optional
 Architecture: amd64
 Maintainer: Pacify maintainers
-Depends: pkexec, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0, libgl1
+Depends: libc6 (>= 2.35), pkexec, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0, libgl1
+Recommends: zenity
 Description: Universal Linux package manager
  A lightweight desktop application for discovering, installing, managing,
  and updating packages from multiple Linux package managers.

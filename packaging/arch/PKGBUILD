@@ -1,11 +1,11 @@
 pkgname=pacify
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Lightweight desktop application for managing packages across Linux package managers"
 arch=('x86_64')
 url="https://github.com/yoshi507/Pacify"
 license=('custom')
-depends=('polkit' 'libxkbcommon' 'libxkbcommon-x11' 'libx11' 'wayland' 'mesa')
+depends=('glibc' 'polkit' 'libxkbcommon' 'libxkbcommon-x11' 'libx11' 'wayland' 'mesa')
 makedepends=('rust')
 # Arch's LTO + lld combination drops the static aws-lc archive at link time
 # (undefined aws_lc_* symbols); disable LTO for this package.
@@ -23,12 +23,14 @@ build() {
   # static archive on the link line, so it must be removed outright (a
   # trailing --no-as-needed does not rescue an earlier archive).
   export RUSTFLAGS="$(printf '%s' "$RUSTFLAGS" | sed -e 's/-C *link-arg=-Wl,--as-needed//g' -e 's/-C *link-arg=-fuse-ld=lld//g')"
+  export RUSTFLAGS="$RUSTFLAGS -C target-cpu=x86-64"
   cargo build --release --locked
 }
 
 package() {
   cd "$srcdir/pacify-$pkgver"
-  install -Dm755 target/release/pacify "$pkgdir/usr/bin/pacify"
+  install -Dm755 target/release/pacify "$pkgdir/usr/bin/pacify-bin"
+  install -Dm755 packaging/pacify-launcher.sh "$pkgdir/usr/bin/pacify"
   install -Dm644 packaging/pacify.desktop "$pkgdir/usr/share/applications/pacify.desktop"
   install -Dm644 packaging/pacify.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pacify.svg"
 }

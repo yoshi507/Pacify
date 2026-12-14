@@ -142,3 +142,35 @@ Diagnosis and fixes:
   language. The wins are startup (window immediately), first results
   (streamed raw), and repeat searches (caches) — not magic. "Rewritten in
   Rust" is the claim; "faster" only where measured.
+
+## v1.1.1: the glibc floor (why v1.1.0 still never opened)
+
+Field report on v1.1.0 (same Acer): still never opened. Terminal
+diagnosis from the machine itself:
+
+```
+pacify: /lib/x86_64-linux-gnu/libm.so.6: version `GLIBC_2.43' not found
+```
+
+The Linux release jobs ran on `ubuntu-latest`, which had drifted to a
+release with glibc 2.43; Linux Mint (Ubuntu 24.04 base) ships glibc
+2.39, so the dynamic loader killed the binary before `main()` — no
+window, no startup log, nothing. Every other Oliver app already
+pinned `ubuntu-24.04`; Pacify was the outlier. Fixes:
+
+- **Pinned runners:** Linux deb/rpm/flatpak/test jobs build on
+  `ubuntu-22.04` (glibc 2.35), never a floating `latest` label.
+- **CI symbol gate:** `packaging/check_glibc.sh` fails the build if
+  the binary requires a glibc newer than 2.35, so runner drift can
+  never silently ship an unopenable binary again. The .deb declares
+  `libc6 (>= 2.35)`; the .rpm declares `glibc >= 2.35`.
+- **Baseline CPU:** Linux builds use `-C target-cpu=x86-64` (no AVX),
+  safe on 2010-era Pentium laptops.
+- **Launcher wrapper:** Linux packages install the real binary as
+  `pacify-bin` behind a `pacify` shell wrapper that logs stderr/exit
+  codes to the startup log, retries once with software rendering
+  (`LIBGL_ALWAYS_SOFTWARE=1`) if the GUI fails or hangs before its
+  first frame (old Intel GL), and shows an error dialog naming the
+  log instead of dying invisibly. Headless subcommands pass through.
+- **GL logging:** vendor/renderer/version are written to the startup
+  log at window creation.
