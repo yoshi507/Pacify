@@ -184,6 +184,12 @@ pub struct PacifyApp {
     /// already open; search enables when detection lands.
     detecting: bool,
     first_frame_logged: bool,
+    /// True when rendering in software (llvmpipe / forced): smaller
+    /// window, no shadows/animations, slower repaint cadence.
+    software_render: bool,
+    frame_count: u64,
+    started_at: std::time::Instant,
+    last_detection: Option<std::time::Instant>,
 }
 
 /// Installed-package names per manager, cached for 60s so repeated searches
@@ -228,6 +234,10 @@ fn installed_names(manager: &Manager) -> HashSet<String> {
 
 impl PacifyApp {
     pub fn new() -> Self {
+        Self::with_software_render(software_render_env())
+    }
+
+    pub fn with_software_render(software_render: bool) -> Self {
         let distribution = current_distribution();
         let managers: Vec<Manager> = create_managers(&distribution, false)
             .into_iter()
@@ -262,6 +272,10 @@ impl PacifyApp {
             setup_cache: vec![false; manager_count],
             detecting: false,
             first_frame_logged: false,
+            software_render,
+            frame_count: 0,
+            started_at: std::time::Instant::now(),
+            last_detection: None,
         };
         // Window first (v1.1.0): NO subprocess work before the first frame.
         // v1.0.0 ran sequential manager probes here (Flatpak 30s timeout,
@@ -274,8 +288,21 @@ impl PacifyApp {
     }
 
     fn refresh_caches_async(&mut self) {
+        self.refresh_caches_async_forced(false);
+    }
+
+    fn refresh_caches_async_forced(&mut self, force: bool) {
         if self.detecting {
             return;
+        }
+        // Detection cache: opening Settings repeatedly must not re-probe
+        // every manager (subprocesses) each time. Actions force a refresh.
+        if !force {
+            if let Some(at) = self.last_detection {
+                if at.elapsed() < std::time::Duration::from_secs(30) {
+                    return;
+                }
+            }
         }
         self.detecting = true;
         let managers = self.managers.clone();
@@ -283,29 +310,35 @@ impl PacifyApp {
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            // Probe every manager in parallel, once each.
-            let ready: Vec<bool> = std::thread::scope(|scope| {
-                let handles: Vec<_> = managers
-                    .iter()
-                    .map(|manager| {
-                        scope.spawn(move || {
-                            let probe_started = std::time::Instant::now();
-                            let ready = manager.ready();
-                            paths::log_startup(&format!(
-                                "manager {} ready={} in {}ms",
-                                manager.name(),
-                                ready,
-                                probe_started.elapsed().as_millis()
-                            ));
-                            ready
+            // Probe managers once each, throttled: on a 2-core Pentium
+            // spawning every probe at once starves window presentation.
+            let batch = probe_batch_size();
+            let mut ready: Vec<bool> = Vec::with_capacity(managers.len());
+            for chunk in managers.chunks(batch) {
+                let probed: Vec<bool> = std::thread::scope(|scope| {
+                    let handles: Vec<_> = chunk
+                        .iter()
+                        .map(|manager| {
+                            scope.spawn(move || {
+                                let probe_started = std::time::Instant::now();
+                                let ready = manager.ready();
+                                paths::log_startup(&format!(
+                                    "manager {} ready={} in {}ms",
+                                    manager.name(),
+                                    ready,
+                                    probe_started.elapsed().as_millis()
+                                ));
+                                ready
+                            })
                         })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().unwrap_or(false))
-                    .collect()
-            });
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().unwrap_or(false))
+                        .collect()
+                });
+                ready.extend(probed);
+            }
             let setup: Vec<bool> = managers
                 .iter()
                 .zip(&ready)
@@ -645,6 +678,7 @@ impl PacifyApp {
                     self.ready_cache = ready;
                     self.setup_cache = setup;
                     self.detecting = false;
+                    self.last_detection = Some(std::time::Instant::now());
                     if !self.busy {
                         self.status = "Ready".to_string();
                     }
@@ -724,7 +758,7 @@ impl PacifyApp {
                     self.busy = false;
                     self.status = status;
                     self.detail = None;
-                    self.refresh_caches_async();
+                    self.refresh_caches_async_forced(true);
                     match refresh {
                         Page::Installed => {
                             self.installed_loaded = false;
@@ -767,7 +801,11 @@ impl PacifyApp {
             }
         }
         if self.busy || self.detecting {
-            ctx.request_repaint();
+            // Throttled: unconditional request_repaint() pinned both
+            // cores under llvmpipe software rendering (v1.1.1 chug).
+            // 150ms still animates the spinner/status; idle = no repaint.
+            let delay = if self.software_render { 250 } else { 150 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(delay));
         }
     }
 }
@@ -780,20 +818,26 @@ where
     T: Send,
     F: Fn(&Manager) -> Result<T, CommandError> + Sync,
 {
-    // All managers at once; Python capped this at 4 workers.
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = managers
-            .iter()
-            .map(|(index, manager)| {
-                let work = &work;
-                scope.spawn(move || (*index, work(manager)))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("manager worker panicked"))
-            .collect()
-    })
+    // Throttled batches (2-3 at a time on low-core machines) so manager
+    // subprocesses cannot starve window presentation / saturate the CPU.
+    let mut out = Vec::with_capacity(managers.len());
+    for chunk in managers.chunks(probe_batch_size()) {
+        let batch: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|(index, manager)| {
+                    let work = &work;
+                    scope.spawn(move || (*index, work(manager)))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("manager worker panicked"))
+                .collect()
+        });
+        out.extend(batch);
+    }
+    out
 }
 
 fn group_candidates(candidates: Vec<Candidate>) -> Vec<ResultGroup> {
@@ -816,6 +860,44 @@ fn group_candidates(candidates: Vec<Candidate>) -> Vec<ResultGroup> {
         }
     }
     groups
+}
+
+/// Concurrent manager probes: 2 on <=2-core machines, else 3.
+fn probe_batch_size() -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    if cores <= 2 {
+        2
+    } else {
+        3
+    }
+}
+
+fn software_render_env() -> bool {
+    std::env::var("PACIFY_SOFTWARE_RENDER")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+        || std::env::var("LIBGL_ALWAYS_SOFTWARE")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+}
+
+/// Per-launch alive marker for the launcher watchdog: proves THIS launch
+/// reached GL/first frame, without racing the shared startup log.
+fn write_launch_marker(stage: &str) {
+    if let Ok(path) = std::env::var("PACIFY_LAUNCH_MARKER") {
+        if !path.is_empty() {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = writeln!(file, "{stage}");
+            }
+        }
+    }
 }
 
 fn load_theme() -> bool {
@@ -844,10 +926,37 @@ fn save_theme(dark: bool) -> Result<(), String> {
 }
 
 impl eframe::App for PacifyApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Fully opaque: eframe's default clear alpha (180/255) must never
+        // make the window look transparent/invisible on old compositors.
+        let bg = theme(self.dark).background;
+        [
+            bg.r() as f32 / 255.0,
+            bg.g() as f32 / 255.0,
+            bg.b() as f32 / 255.0,
+            1.0,
+        ]
+    }
+
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_count += 1;
         if !self.first_frame_logged {
             self.first_frame_logged = true;
             paths::log_startup("first frame rendered (window open)");
+            write_launch_marker("first-frame");
+        }
+        if self.frame_count <= 3 {
+            // Explicitly ask the WM to map/focus us on the first frames.
+            let ctx = root_ui.ctx();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if self.frame_count == 3 {
+                let rect = ctx.input(|i| i.viewport().outer_rect);
+                paths::log_startup(&format!(
+                    "viewport outer_rect={rect:?} software_render={}",
+                    self.software_render
+                ));
+            }
         }
         let ctx = root_ui.ctx().clone();
         self.poll_results(&ctx);
@@ -861,7 +970,15 @@ impl eframe::App for PacifyApp {
         visuals.window_fill = theme.surface;
         visuals.override_text_color = Some(theme.foreground);
         visuals.hyperlink_color = theme.accent;
+        if self.software_render {
+            // llvmpipe on a Pentium: shadows are pure CPU cost.
+            visuals.window_shadow = egui::epaint::Shadow::NONE;
+            visuals.popup_shadow = egui::epaint::Shadow::NONE;
+        }
         ctx.set_visuals(visuals);
+        if self.software_render {
+            ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.0);
+        }
 
         egui::Panel::left("sidebar")
             .exact_size(205.0)
@@ -1723,6 +1840,31 @@ impl PacifyApp {
                 ui.image((texture.id(), egui::vec2(48.0, 48.0)));
             }
             None => {
+                // Defer local icon-theme filesystem scans until after the
+                // window has presented (first ~1.5s: monograms only), so
+                // ~19 scans cannot delay/starve the first frame.
+                if self.started_at.elapsed() < std::time::Duration::from_millis(1500)
+                    && !self.icon_cache.contains_key(title)
+                {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(1600));
+                    let letter = title
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_else(|| "◇".to_string());
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 8.0, theme.accent);
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        letter,
+                        egui::FontId::proportional(17.0),
+                        theme.accent_text,
+                    );
+                    return;
+                }
                 // Local icon-theme lookup (cached: it scans the
                 // filesystem), then monogram fallback.
                 let local = self
@@ -2075,7 +2217,8 @@ fn find_in_apps_dirs(
 /// Log the GL vendor/renderer/version actually in use, so a
 /// "never opened" or garbled-window report from old hardware
 /// (e.g. Intel Ironlake, OpenGL 2.1) names the driver involved.
-fn log_gl_info(cc: &eframe::CreationContext<'_>) {
+fn log_gl_info(cc: &eframe::CreationContext<'_>) -> bool {
+    let mut software = software_render_env();
     if let Some(gl) = &cc.gl {
         use eframe::egui_glow::glow::HasContext as _;
         let (vendor, renderer, version) = unsafe {
@@ -2088,9 +2231,18 @@ fn log_gl_info(cc: &eframe::CreationContext<'_>) {
         paths::log_startup(&format!(
             "GL vendor={vendor} renderer={renderer} version={version}"
         ));
+        write_launch_marker("gl-alive");
+        if renderer.to_lowercase().contains("llvmpipe")
+            || renderer.to_lowercase().contains("softpipe")
+            || renderer.to_lowercase().contains("swiftshader")
+        {
+            software = true;
+            paths::log_startup("software GL renderer detected; low-CPU UI mode");
+        }
     } else {
         paths::log_startup("GL context unavailable in creation callback");
     }
+    software
 }
 
 pub fn run_gui() -> Result<(), String> {
@@ -2117,17 +2269,31 @@ pub fn run_gui() -> Result<(), String> {
         }
     }
     let make_options = |software: bool| {
+        let (size, min_size) = if software || software_render_env() {
+            ([960.0, 640.0], [720.0, 500.0])
+        } else {
+            ([1080.0, 730.0], [760.0, 540.0])
+        };
         let mut options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("Pacify")
-                .with_inner_size([1080.0, 730.0])
-                .with_min_inner_size([760.0, 540.0]),
+                .with_app_id("pacify")
+                .with_inner_size(size)
+                .with_min_inner_size(min_size)
+                .with_visible(true)
+                .with_decorations(true)
+                .with_transparent(false)
+                .with_resizable(true)
+                .with_active(true),
+            centered: true,
+            persist_window: false,
             ..Default::default()
         };
-        if software {
-            options.glow_options.hardware_acceleration =
-                eframe::egui_glow::HardwareAcceleration::Off;
-        }
+        // NOTE: never HardwareAcceleration::Off here. It finds no glutin
+        // config at all on Mesa/Xvfb and old Intel (proven in VM profile);
+        // software rendering is llvmpipe via LIBGL_ALWAYS_SOFTWARE=1
+        // through the normal path, plus low-CPU UI mode in the app.
+        let _ = software;
         options
     };
     // The launcher wrapper sets PACIFY_SOFTWARE_RENDER=1 on its retry
@@ -2141,8 +2307,8 @@ pub fn run_gui() -> Result<(), String> {
             "Pacify",
             make_options(true),
             Box::new(|cc| {
-                log_gl_info(cc);
-                Ok(Box::new(PacifyApp::new()))
+                let software = log_gl_info(cc);
+                Ok(Box::new(PacifyApp::with_software_render(software)))
             }),
         )
         .map_err(|e| {
@@ -2155,8 +2321,8 @@ pub fn run_gui() -> Result<(), String> {
         "Pacify",
         make_options(false),
         Box::new(|cc| {
-            log_gl_info(cc);
-            Ok(Box::new(PacifyApp::new()))
+            let software = log_gl_info(cc);
+            Ok(Box::new(PacifyApp::with_software_render(software)))
         }),
     ) {
         Ok(()) => {
@@ -2173,8 +2339,8 @@ pub fn run_gui() -> Result<(), String> {
                 "Pacify",
                 make_options(true),
                 Box::new(|cc| {
-                    log_gl_info(cc);
-                    Ok(Box::new(PacifyApp::new()))
+                    let software = log_gl_info(cc);
+                    Ok(Box::new(PacifyApp::with_software_render(software)))
                 }),
             )
             .map_err(|e| {

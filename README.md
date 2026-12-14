@@ -76,9 +76,9 @@ does not open, run `pacify doctor` and check
 The GitHub release includes direct installer files for all supported desktop
 platforms:
 
-- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.1.1_amd64.deb`)
-- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.1.1-1.x86_64.rpm`)
-- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.1.1-1-x86_64.pkg.tar.zst`)
+- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.1.2_amd64.deb`)
+- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.1.2-1.x86_64.rpm`)
+- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.1.2-1-x86_64.pkg.tar.zst`)
 - Any Linux distribution with Flatpak: `.flatpak` (install with `flatpak install --user ./Pacify.flatpak`)
 - Windows: `.exe`
 - macOS: `.dmg`
@@ -94,7 +94,7 @@ GitHub Actions. Open the repository's **Actions** tab and select
 `packaging/github-workflows/` on this branch until it is moved into
 `.github/workflows/` — see RUST_REWRITE.md) runs on pushes to `main` and
 `rust-rewrite`, version tags beginning with `v`, or manual dispatch. Branch
-pushes only produce workflow artifacts; publishing installers to the v1.1.1
+pushes only produce workflow artifacts; publishing installers to the v1.1.2
 release happens only for version tags or a manual dispatch.
 
 Each successful run publishes six downloadable artifacts:

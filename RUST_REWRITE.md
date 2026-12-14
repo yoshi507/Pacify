@@ -174,3 +174,30 @@ pinned `ubuntu-24.04`; Pacify was the outlier. Fixes:
   log instead of dying invisibly. Headless subcommands pass through.
 - **GL logging:** vendor/renderer/version are written to the startup
   log at window creation.
+
+## v1.1.2: invisible window + CPU chug
+
+Field report on v1.1.1 (same Acer): the loader fix worked and the log
+showed llvmpipe GL with "first frame rendered" on every launch, yet no
+window was seen and the system chugged. That log line is written before
+paint/present, and there was no single-instance guard, so every extra
+click stacked another software-rendered process on a 2-core Pentium.
+Fixes:
+
+- **Single instance:** the launcher holds an `flock`; a second launch
+  focuses the existing window (wmctrl/xdotool) and exits.
+- **Visible window:** explicit centred, opaque (clear alpha 1.0),
+  decorated, resizable viewport with `app_id=pacify`,
+  `persist_window: false`, `StartupWMClass=pacify`, and Visible/Focus
+  commands on the first frames; viewport geometry is logged.
+- **Idle CPU near zero:** repaint while busy/detecting is throttled to
+  150ms (250ms in software rendering) instead of unconditional
+  per-frame repaint; software mode drops shadows/animations and uses a
+  smaller window.
+- **Cheaper first frame:** local icon-theme filesystem scans are deferred
+  ~1.5s (monograms first); manager probes are throttled to 2-3 at a
+  time and detection results are cached for 30s.
+- **Hardware first:** the watchdog accepts a per-launch GL/first-frame
+  alive marker and waits 45s, so a slow-but-alive hardware launch is
+  never killed into llvmpipe; software retry happens only if the window
+  never came alive, after verifying the old process group is dead.

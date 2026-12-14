@@ -1,6 +1,6 @@
 [package]
 name = "pacify"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2021"
 description = "Lightweight desktop application for discovering, installing, removing, and updating software through the package managers available on your system"
 repository = "https://github.com/yoshi507/Pacify"
