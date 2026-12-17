@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-DEB
-          path: dist/pacify_1.1.2_amd64.deb
+          path: dist/pacify_1.1.3_amd64.deb
           if-no-files-found: error
 
   linux-flatpak:
@@ -110,16 +110,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm binutils pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
           mkdir -p "$HOME/rpmbuild/SOURCES" "$HOME/rpmbuild/SPECS"
-          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.1.2.tar.gz" --transform='s,^,pacify-1.1.2/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
+          tar -czf "$HOME/rpmbuild/SOURCES/pacify-1.1.3.tar.gz" --transform='s,^,pacify-1.1.3/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           cp packaging/rpm/pacify.spec "$HOME/rpmbuild/SPECS/pacify.spec"
           rpmbuild -bb "$HOME/rpmbuild/SPECS/pacify.spec"
           mkdir -p dist
           cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm dist/
-          test -s dist/pacify-1.1.2-1.x86_64.rpm
+          test -s dist/pacify-1.1.3-1.x86_64.rpm
       - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-RPM
-          path: dist/pacify-1.1.2-1.x86_64.rpm
+          path: dist/pacify-1.1.3-1.x86_64.rpm
           if-no-files-found: error
 
   linux-arch:
@@ -131,7 +131,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pacify-arch"
           cp packaging/arch/PKGBUILD "$RUNNER_TEMP/pacify-arch/PKGBUILD"
-          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.1.2.tar.gz" --transform='s,^,pacify-1.1.2/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
+          tar -czf "$RUNNER_TEMP/pacify-arch/pacify-1.1.3.tar.gz" --transform='s,^,pacify-1.1.3/,' Cargo.toml Cargo.lock src packaging README.md RUST_REWRITE.md
           docker run --rm -v "$RUNNER_TEMP/pacify-arch:/build" archlinux:latest bash -lc '
             pacman -Syu --noconfirm
             pacman -S --noconfirm --needed base-devel rust polkit libxkbcommon libxkbcommon-x11 wayland mesa libx11
@@ -141,17 +141,17 @@ jobs:
           '
           mkdir -p dist
           cp "$RUNNER_TEMP"/pacify-arch/*.pkg.tar.zst dist/
-          test -s dist/pacify-1.1.2-1-x86_64.pkg.tar.zst
+          test -s dist/pacify-1.1.3-1-x86_64.pkg.tar.zst
       - uses: actions/upload-artifact@v7
         with:
           name: Pacify-Linux-Arch
-          path: dist/pacify-1.1.2-1-x86_64.pkg.tar.zst
+          path: dist/pacify-1.1.3-1-x86_64.pkg.tar.zst
           if-no-files-found: error
 
   publish-release-installers:
-    name: Publish direct installers to v1.1.2
+    name: Publish direct installers to v1.1.3
     # Branch pushes (including rust-edition) only build artifacts. Publishing
-    # to the v1.1.2 release happens for version tags or a manual dispatch.
+    # to the v1.1.3 release happens for version tags or a manual dispatch.
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     needs:
@@ -192,18 +192,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in Pacify.exe Pacify.dmg pacify_1.1.2_amd64.deb Pacify.flatpak pacify-1.1.2-1.x86_64.rpm pacify-1.1.2-1-x86_64.pkg.tar.zst; do
+          for file in Pacify.exe Pacify.dmg pacify_1.1.3_amd64.deb Pacify.flatpak pacify-1.1.3-1.x86_64.rpm pacify-1.1.3-1-x86_64.pkg.tar.zst; do
             test -s "release-assets/$file"
           done
-          gh release view v1.1.2 --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
-            gh release create v1.1.2 --repo "${GITHUB_REPOSITORY}" --target rust-edition \
-              --title "Pacify v1.1.2 (Rust edition)" \
-              --notes "Invisible-window/CPU fix: single-instance launcher (second click focuses the existing window instead of stacking software-rendered copies), centred opaque visible window with app_id, throttled repaint so idle CPU is near zero, deferred icon scans, hardware-first launch with a per-launch alive marker, and throttled manager probes. Linux builds stay pinned to ubuntu-22.04 (glibc 2.35) with the CI symbol gate. Python version remains on main."
-          gh release upload v1.1.2 release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+          gh release view v1.1.3 --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
+            gh release create v1.1.3 --repo "${GITHUB_REPOSITORY}" --target rust-edition \
+              --title "Pacify v1.1.3 (Rust edition)" \
+              --notes "Freeze fix: v1.1.2 opened instantly then froze at ~92% CPU doing per-title recursive icon-theme scans and .desktop parsing on the UI thread ~1.6s after launch. v1.1.3 builds the icon index once in the background, icon lookup is a hashmap hit, image decode is off-thread/capped/queued, manager availability probes are cached, probes are serialised on 2-core machines, and slow frames over 250ms are logged. Linux builds stay pinned to ubuntu-22.04 (glibc 2.35) with the CI symbol gate. Python version remains on main."
+          gh release upload v1.1.3 release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
 
-          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.1.2" --jq '.id')
+          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.1.3" --jq '.id')
           gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" --paginate \
-            --jq '.[] | select(.name != "pacify_1.1.2_amd64.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.1.2-1.x86_64.rpm" and .name != "pacify-1.1.2-1-x86_64.pkg.tar.zst") | .id' |
+            --jq '.[] | select(.name != "pacify_1.1.3_amd64.deb" and .name != "Pacify.exe" and .name != "Pacify.dmg" and .name != "Pacify.flatpak" and .name != "pacify-1.1.3-1.x86_64.rpm" and .name != "pacify-1.1.3-1-x86_64.pkg.tar.zst") | .id' |
           while read -r asset_id; do
             [ -n "$asset_id" ] || continue
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"

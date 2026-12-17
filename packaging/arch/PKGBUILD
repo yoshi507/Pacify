@@ -1,5 +1,5 @@
 pkgname=pacify
-pkgver=1.1.2
+pkgver=1.1.3
 pkgrel=1
 pkgdesc="Lightweight desktop application for managing packages across Linux package managers"
 arch=('x86_64')

@@ -201,3 +201,17 @@ Fixes:
   alive marker and waits 45s, so a slow-but-alive hardware launch is
   never killed into llvmpipe; software retry happens only if the window
   never came alive, after verifying the old process group is dead.
+
+## v1.1.3: freeze after opening
+
+Field report on v1.1.2 (same Acer, hardware Intel ILK OpenGL ES 2.0):
+window opened instantly, manager detection finished in 663ms, then the
+window froze with pacify-bin at 91.7% CPU. Cause: ~1.6s after opening,
+the deferred local-icon lookups landed in one frame -- ~18 titles each
+recursively scanning icon-theme roots and re-parsing every .desktop
+file, on the UI thread. Fix: icon index built once on a background
+thread (one walk, apps dirs only, one .desktop pass), icon() is a pure
+hashmap lookup, image decode/resize off-thread capped and queued
+(max 2), available()/updater_available() cached from detection,
+manager probes serialised on <=2-core machines, and a frame watchdog
+logs any frame over 250ms with page/stage to startup.log.

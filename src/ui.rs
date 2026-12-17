@@ -9,7 +9,7 @@
 //! instead of waiting for the slowest source, and icons are decoded once
 //! and cached as GPU textures.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui;
@@ -78,6 +78,13 @@ enum JobResult {
     Caches {
         ready: Vec<bool>,
         setup: Vec<bool>,
+        available: Vec<bool>,
+        updater: Vec<bool>,
+    },
+    IconIndex(HashMap<String, std::path::PathBuf>),
+    Texture {
+        url: String,
+        image: Option<([usize; 2], Vec<u8>)>,
     },
     Installed {
         groups: Vec<(usize, Vec<Package>)>,
@@ -177,9 +184,19 @@ pub struct PacifyApp {
     /// checks run subprocesses (flatpak remote-list, python venv probe), so
     /// they must not run per frame. Refreshed on startup, on opening
     /// Settings, and after actions complete.
-    icon_cache: HashMap<String, Option<std::path::PathBuf>>,
+    /// Background-built icon index: slug -> path. icon() is a pure
+    /// hashmap lookup; it must NEVER touch the filesystem (v1.1.3 froze
+    /// ~1.6s after opening doing ~18 recursive icon-theme scans plus
+    /// .desktop parsing per title on the UI thread).
+    icon_index: HashMap<String, std::path::PathBuf>,
+    icon_index_ready: bool,
+    texture_pending: HashSet<String>,
+    texture_queue: VecDeque<(String, u32)>,
+    texture_inflight: usize,
     ready_cache: Vec<bool>,
     setup_cache: Vec<bool>,
+    available_cache: Vec<bool>,
+    updater_cache: Vec<bool>,
     /// True while background manager detection is running. The window is
     /// already open; search enables when detection lands.
     detecting: bool,
@@ -188,8 +205,8 @@ pub struct PacifyApp {
     /// window, no shadows/animations, slower repaint cadence.
     software_render: bool,
     frame_count: u64,
-    started_at: std::time::Instant,
     last_detection: Option<std::time::Instant>,
+    last_slow_frame_log: Option<std::time::Instant>,
 }
 
 /// Installed-package names per manager, cached for 60s so repeated searches
@@ -267,15 +284,21 @@ impl PacifyApp {
             confirm: None,
             dialog: None,
             textures: HashMap::new(),
-            icon_cache: HashMap::new(),
+            icon_index: HashMap::new(),
+            icon_index_ready: false,
+            texture_pending: HashSet::new(),
+            texture_queue: VecDeque::new(),
+            texture_inflight: 0,
             ready_cache: vec![false; manager_count],
             setup_cache: vec![false; manager_count],
+            available_cache: vec![false; manager_count],
+            updater_cache: vec![false; manager_count],
             detecting: false,
             first_frame_logged: false,
             software_render,
             frame_count: 0,
-            started_at: std::time::Instant::now(),
             last_detection: None,
+            last_slow_frame_log: None,
         };
         // Window first (v1.1.0): NO subprocess work before the first frame.
         // v1.0.0 ran sequential manager probes here (Flatpak 30s timeout,
@@ -284,7 +307,38 @@ impl PacifyApp {
         // background and lands via JobResult::Caches.
         paths::log_startup("app created; starting background manager detection");
         app.refresh_caches_async();
+        app.start_icon_index();
         app
+    }
+
+    fn start_icon_index(&mut self) {
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let index = build_icon_index();
+            paths::log_startup(&format!(
+                "icon index built in {}ms ({} entries)",
+                started.elapsed().as_millis(),
+                index.len()
+            ));
+            let _ = sender.send(JobResult::IconIndex(index));
+        });
+    }
+
+    /// Start queued off-thread image decodes, max 2 at a time so a page
+    /// full of icons cannot saturate a 2-core machine.
+    fn pump_texture_queue(&mut self) {
+        while self.texture_inflight < 2 {
+            let Some((url, max_dim)) = self.texture_queue.pop_front() else {
+                break;
+            };
+            self.texture_inflight += 1;
+            let sender = self.sender.clone();
+            std::thread::spawn(move || {
+                let image = decode_image_capped(&url, max_dim);
+                let _ = sender.send(JobResult::Texture { url, image });
+            });
+        }
     }
 
     fn refresh_caches_async(&mut self) {
@@ -344,11 +398,21 @@ impl PacifyApp {
                 .zip(&ready)
                 .map(|(manager, ready)| setup::can_setup_known(manager, &distribution, *ready))
                 .collect();
+            // Cache these too: settings/updates pages used to call
+            // available()/updater_available() (PATH/filesystem probes)
+            // on every repaint.
+            let available: Vec<bool> = managers.iter().map(|m| m.available()).collect();
+            let updater: Vec<bool> = managers.iter().map(|m| m.updater_available()).collect();
             paths::log_startup(&format!(
                 "manager detection finished in {}ms",
                 started.elapsed().as_millis()
             ));
-            let _ = sender.send(JobResult::Caches { ready, setup });
+            let _ = sender.send(JobResult::Caches {
+                ready,
+                setup,
+                available,
+                updater,
+            });
         });
     }
 
@@ -674,14 +738,35 @@ impl PacifyApp {
     fn poll_results(&mut self, ctx: &egui::Context) {
         while let Ok(result) = self.receiver.try_recv() {
             match result {
-                JobResult::Caches { ready, setup } => {
+                JobResult::Caches {
+                    ready,
+                    setup,
+                    available,
+                    updater,
+                } => {
                     self.ready_cache = ready;
                     self.setup_cache = setup;
+                    self.available_cache = available;
+                    self.updater_cache = updater;
                     self.detecting = false;
                     self.last_detection = Some(std::time::Instant::now());
                     if !self.busy {
                         self.status = "Ready".to_string();
                     }
+                }
+                JobResult::IconIndex(index) => {
+                    self.icon_index = index;
+                    self.icon_index_ready = true;
+                }
+                JobResult::Texture { url, image } => {
+                    self.texture_pending.remove(&url);
+                    self.texture_inflight = self.texture_inflight.saturating_sub(1);
+                    let handle = image.map(|(size, pixels)| {
+                        let color = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
+                        ctx.load_texture(url.clone(), color, egui::TextureOptions::LINEAR)
+                    });
+                    self.textures.insert(url, handle);
+                    self.pump_texture_queue();
                 }
                 JobResult::SearchChunk {
                     groups,
@@ -800,7 +885,8 @@ impl PacifyApp {
                 }
             }
         }
-        if self.busy || self.detecting {
+        if self.busy || self.detecting || !self.icon_index_ready || !self.texture_pending.is_empty()
+        {
             // Throttled: unconditional request_repaint() pinned both
             // cores under llvmpipe software rendering (v1.1.1 chug).
             // 150ms still animates the spinner/status; idle = no repaint.
@@ -862,13 +948,14 @@ fn group_candidates(candidates: Vec<Candidate>) -> Vec<ResultGroup> {
     groups
 }
 
-/// Concurrent manager probes: 2 on <=2-core machines, else 3.
+/// Concurrent manager probes: 1 on <=2-core machines (probes must never
+/// starve window presentation on a 2-core Pentium), else 3.
 fn probe_batch_size() -> usize {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(2);
     if cores <= 2 {
-        2
+        1
     } else {
         3
     }
@@ -939,6 +1026,7 @@ impl eframe::App for PacifyApp {
     }
 
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let frame_started = std::time::Instant::now();
         self.frame_count += 1;
         if !self.first_frame_logged {
             self.first_frame_logged = true;
@@ -1083,6 +1171,26 @@ impl eframe::App for PacifyApp {
 
         self.confirm_dialog(&ctx, &theme);
         self.message_dialog(&ctx);
+        // Frame watchdog: a freeze report should name the stage. Any
+        // frame over 250ms is logged (throttled to once per 5s).
+        let frame_ms = frame_started.elapsed().as_millis();
+        if frame_ms > 250
+            && self
+                .last_slow_frame_log
+                .map(|at| at.elapsed() >= std::time::Duration::from_secs(5))
+                .unwrap_or(true)
+        {
+            self.last_slow_frame_log = Some(std::time::Instant::now());
+            paths::log_startup(&format!(
+                "slow frame: {}ms page={} frame={} busy={} detecting={} icon_index_ready={}",
+                frame_ms,
+                self.page.title(),
+                self.frame_count,
+                self.busy,
+                self.detecting,
+                self.icon_index_ready
+            ));
+        }
     }
 }
 
@@ -1540,11 +1648,9 @@ impl PacifyApp {
                 });
             }
         }
-        if self
-            .managers
-            .iter()
-            .any(|m| m.name() == "AppImage" && m.available())
-        {
+        if self.managers.iter().enumerate().any(|(index, m)| {
+            m.name() == "AppImage" && self.available_cache.get(index).copied().unwrap_or(false)
+        }) {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(
@@ -1604,7 +1710,7 @@ impl PacifyApp {
             let (status, detail) = if manager.name() == "AppImage" {
                 (
                     "Available",
-                    if manager.updater_available() {
+                    if self.updater_cache.get(index).copied().unwrap_or(false) {
                         "Built-in installer · AppImageUpdate detected"
                     } else {
                         "Built-in installer · AppImageUpdate not installed"
@@ -1788,7 +1894,7 @@ impl PacifyApp {
             );
         }
         for screenshot in &package.screenshots {
-            if let Some(texture) = self.texture(ui.ctx(), screenshot) {
+            if let Some(texture) = self.texture(screenshot, 1024) {
                 let size = texture.resolution_vec2();
                 let scale = (700.0 / size.x).min(1.0);
                 ui.image((texture.id(), size * scale));
@@ -1834,78 +1940,54 @@ impl PacifyApp {
     }
 
     fn icon(&mut self, ui: &mut egui::Ui, theme: &Theme, title: &str, icon_url: Option<&str>) {
-        let texture = icon_url.and_then(|url| self.texture(ui.ctx(), url));
-        match texture {
-            Some(texture) => {
+        let texture = icon_url.and_then(|url| self.texture(url, 96));
+        if let Some(texture) = texture {
+            ui.image((texture.id(), egui::vec2(48.0, 48.0)));
+            return;
+        }
+        // Pure hashmap lookup in the background-built index. No
+        // filesystem access here, ever: v1.1.3 scanned icon themes and
+        // .desktop files inline per title and froze the window.
+        let slug = slugify(title);
+        let local = self
+            .icon_index
+            .get(&slug)
+            .or_else(|| self.icon_index.get(&slug.replace('-', "")))
+            .or_else(|| self.icon_index.get(&title.to_lowercase()))
+            .cloned();
+        if let Some(path) = local {
+            if let Some(texture) = self.texture(&format!("file://{}", path.display()), 96) {
                 ui.image((texture.id(), egui::vec2(48.0, 48.0)));
-            }
-            None => {
-                // Defer local icon-theme filesystem scans until after the
-                // window has presented (first ~1.5s: monograms only), so
-                // ~19 scans cannot delay/starve the first frame.
-                if self.started_at.elapsed() < std::time::Duration::from_millis(1500)
-                    && !self.icon_cache.contains_key(title)
-                {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(1600));
-                    let letter = title
-                        .chars()
-                        .next()
-                        .map(|c| c.to_uppercase().to_string())
-                        .unwrap_or_else(|| "◇".to_string());
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 8.0, theme.accent);
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        letter,
-                        egui::FontId::proportional(17.0),
-                        theme.accent_text,
-                    );
-                    return;
-                }
-                // Local icon-theme lookup (cached: it scans the
-                // filesystem), then monogram fallback.
-                let local = self
-                    .icon_cache
-                    .entry(title.to_string())
-                    .or_insert_with(|| find_local_icon(title))
-                    .clone();
-                if let Some(path) = local {
-                    if let Some(texture) =
-                        self.texture(ui.ctx(), &format!("file://{}", path.display()))
-                    {
-                        ui.image((texture.id(), egui::vec2(48.0, 48.0)));
-                        return;
-                    }
-                }
-                let letter = title
-                    .chars()
-                    .next()
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_else(|| "◇".to_string());
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 8.0, theme.accent);
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    letter,
-                    egui::FontId::proportional(17.0),
-                    theme.accent_text,
-                );
+                return;
             }
         }
+        let letter = title
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "◇".to_string());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 8.0, theme.accent);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            letter,
+            egui::FontId::proportional(17.0),
+            theme.accent_text,
+        );
     }
 
-    fn texture(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
+    fn texture(&mut self, url: &str, max_dim: u32) -> Option<egui::TextureHandle> {
         if let Some(cached) = self.textures.get(url) {
             return cached.clone();
         }
-        let loaded = load_texture(ctx, url);
-        self.textures.insert(url.to_string(), loaded.clone());
-        loaded
+        // Decode off-thread (queued, max 2 concurrent); monogram /
+        // placeholder shows until JobResult::Texture lands.
+        if self.texture_pending.insert(url.to_string()) {
+            self.texture_queue.push_back((url.to_string(), max_dim));
+            self.pump_texture_queue();
+        }
+        None
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context, theme: &Theme) {
@@ -2093,15 +2175,6 @@ fn accent_button(ui: &mut egui::Ui, theme: &Theme, label: &str) -> egui::Respons
     )
 }
 
-fn load_texture(ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
-    let path = url.strip_prefix("file://")?;
-    let image = image::open(path).ok()?.to_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    let pixels = image.into_raw();
-    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-    Some(ctx.load_texture(url.to_string(), color_image, egui::TextureOptions::LINEAR))
-}
-
 fn slugify(value: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
@@ -2117,101 +2190,189 @@ fn slugify(value: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-fn find_local_icon(title: &str) -> Option<std::path::PathBuf> {
+/// Decode (and cap) an image OFF the UI thread. Returns RGBA pixels;
+/// only the GPU texture upload happens on the UI thread.
+fn decode_image_capped(url: &str, max_dim: u32) -> Option<([usize; 2], Vec<u8>)> {
+    let path = url.strip_prefix("file://")?;
+    // Refuse absurd files before decoding (icons/screenshots only).
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 32 * 1024 * 1024 {
+        return None;
+    }
+    let image = image::open(path).ok()?;
+    let image = if image.width() > max_dim || image.height() > max_dim {
+        image.thumbnail(max_dim, max_dim)
+    } else {
+        image
+    };
+    let rgba = image.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some((size, rgba.into_raw()))
+}
+
+fn icon_roots() -> Vec<std::path::PathBuf> {
+    // Extra roots for tests / unusual themes (colon-separated).
+    if let Ok(extra) = std::env::var("PACIFY_ICON_ROOTS") {
+        if !extra.is_empty() {
+            return extra.split(':').map(std::path::PathBuf::from).collect();
+        }
+    }
     let home = paths::home_dir();
-    let roots = [
+    vec![
         home.join(".local/share/icons"),
         home.join(".local/share/pixmaps"),
         std::path::PathBuf::from("/usr/share/icons"),
         std::path::PathBuf::from("/usr/share/pixmaps"),
         std::path::PathBuf::from("/var/lib/flatpak/exports/share/icons"),
-    ];
-    let slug = slugify(title);
-    let variants = [slug.clone(), slug.replace('-', ""), title.to_lowercase()];
-    for root in &roots {
-        for variant in &variants {
-            if variant.is_empty() {
-                continue;
-            }
-            let direct = root.join(format!("{variant}.png"));
-            if direct.is_file() {
-                return Some(direct);
-            }
-            if let Some(found) = find_in_apps_dirs(root, variant, 4) {
-                return Some(found);
-            }
+    ]
+}
+
+fn desktop_dirs() -> Vec<std::path::PathBuf> {
+    if let Ok(extra) = std::env::var("PACIFY_DESKTOP_DIRS") {
+        if !extra.is_empty() {
+            return extra.split(':').map(std::path::PathBuf::from).collect();
         }
     }
-    // Desktop-file Icon= lookup.
-    let app_dirs = [
+    let home = paths::home_dir();
+    vec![
         home.join(".local/share/applications"),
         std::path::PathBuf::from("/usr/share/applications"),
         std::path::PathBuf::from("/var/lib/flatpak/exports/share/applications"),
-    ];
-    for dir in &app_dirs {
+    ]
+}
+
+/// Build the icon index ONCE on a background thread: one walk of each
+/// icon root plus one pass over .desktop files, producing slug -> path.
+/// v1.1.3 instead re-walked every root (and re-parsed every .desktop
+/// file) per missing title, on the UI thread, ~1.6s after opening --
+/// on a 2-core Pentium that was a minutes-long frozen frame at ~92% CPU.
+fn build_icon_index() -> HashMap<String, std::path::PathBuf> {
+    build_icon_index_from(&icon_roots(), &desktop_dirs())
+}
+
+fn build_icon_index_from(
+    roots: &[std::path::PathBuf],
+    app_dirs: &[std::path::PathBuf],
+) -> HashMap<String, std::path::PathBuf> {
+    // stem -> (score, path); prefer ~64px, then larger, then smaller.
+    let mut best: HashMap<String, (i64, std::path::PathBuf)> = HashMap::new();
+    let mut visited: usize = 0;
+    for root in roots {
+        // Iterative walk, bounded, no symlinked-dir following (loops).
+        let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(root.clone(), 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 6 || visited > 300_000 {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited > 300_000 {
+                    break;
+                }
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    stack.push((path, depth + 1));
+                } else if path
+                    .extension()
+                    .map(|e| e.eq_ignore_ascii_case("png"))
+                    .unwrap_or(false)
+                {
+                    // Only app icons: inside an "apps" dir, or loose in
+                    // a pixmaps-style root (depth 0). Skips the huge
+                    // actions/places/status subtrees entirely.
+                    let in_apps = dir.file_name().map(|n| n == "apps").unwrap_or(false);
+                    if !in_apps && depth > 0 {
+                        continue;
+                    }
+                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    // Size hint from a numeric ancestor (e.g. 64x64).
+                    let mut score: i64 = 0;
+                    for part in path.components() {
+                        if let Some(text) = part.as_os_str().to_str() {
+                            if let Some((w, _)) = text.split_once('x') {
+                                if let Ok(size) = w.parse::<i64>() {
+                                    score = -((size - 64).abs());
+                                }
+                            }
+                        }
+                    }
+                    for key in [
+                        stem.to_lowercase(),
+                        slugify(stem),
+                        slugify(stem).replace('-', ""),
+                    ] {
+                        if key.is_empty() {
+                            continue;
+                        }
+                        match best.get(&key) {
+                            Some((existing, _)) if *existing >= score => {}
+                            _ => {
+                                best.insert(key, (score, path.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut index: HashMap<String, std::path::PathBuf> =
+        best.into_iter().map(|(k, (_, v))| (k, v)).collect();
+
+    // One .desktop pass: Name= slug -> Icon= resolved via the index
+    // (or an absolute path). First definition wins.
+    for dir in app_dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().map(|e| e == "desktop").unwrap_or(false) {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    let mut name_matches = false;
-                    let mut icon_name = None;
-                    for line in text.lines() {
-                        if let Some(name) = line.strip_prefix("Name=") {
-                            if slugify(name.trim()) == slug {
-                                name_matches = true;
-                            }
-                        }
-                        if let Some(icon) = line.strip_prefix("Icon=") {
-                            icon_name = Some(icon.trim().to_string());
-                        }
+            if !path.extension().map(|e| e == "desktop").unwrap_or(false) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut name = None;
+            let mut icon = None;
+            for line in text.lines() {
+                if name.is_none() {
+                    if let Some(v) = line.strip_prefix("Name=") {
+                        name = Some(v.trim().to_string());
                     }
-                    if name_matches {
-                        if let Some(icon) = icon_name {
-                            let icon_path = std::path::PathBuf::from(&icon);
-                            if icon_path.is_file() {
-                                return Some(icon_path);
-                            }
-                            for root in &roots {
-                                if let Some(found) = find_in_apps_dirs(root, &icon, 4) {
-                                    return Some(found);
-                                }
-                            }
-                        }
+                }
+                if icon.is_none() {
+                    if let Some(v) = line.strip_prefix("Icon=") {
+                        icon = Some(v.trim().to_string());
                     }
+                }
+            }
+            if let (Some(name), Some(icon)) = (name, icon) {
+                let key = slugify(&name);
+                if key.is_empty() || index.contains_key(&key) {
+                    continue;
+                }
+                let icon_path = std::path::PathBuf::from(&icon);
+                if icon_path.is_absolute() && icon_path.is_file() {
+                    index.insert(key, icon_path);
+                } else if let Some(found) = index
+                    .get(&icon.to_lowercase())
+                    .or_else(|| index.get(&slugify(&icon)))
+                    .cloned()
+                {
+                    index.insert(key, found);
                 }
             }
         }
     }
-    None
-}
-
-fn find_in_apps_dirs(
-    root: &std::path::Path,
-    variant: &str,
-    depth: usize,
-) -> Option<std::path::PathBuf> {
-    if depth == 0 {
-        return None;
-    }
-    let entries = std::fs::read_dir(root).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if path.file_name().map(|n| n == "apps").unwrap_or(false) {
-                let candidate = path.join(format!("{variant}.png"));
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-            if let Some(found) = find_in_apps_dirs(&path, variant, depth - 1) {
-                return Some(found);
-            }
-        }
-    }
-    None
+    index
 }
 
 /// Log the GL vendor/renderer/version actually in use, so a
@@ -2369,6 +2530,33 @@ mod tests {
             manager_index,
             installed: false,
         }
+    }
+
+    #[test]
+    fn icon_index_is_built_once_from_a_fake_tree() {
+        let base =
+            std::env::temp_dir().join(format!("pacify-icon-index-test-{}", std::process::id()));
+        let apps = base.join("icons/hicolor/64x64/apps");
+        let actions = base.join("icons/hicolor/64x64/actions");
+        let desktop = base.join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::create_dir_all(&actions).unwrap();
+        std::fs::create_dir_all(&desktop).unwrap();
+        std::fs::write(apps.join("firefox.png"), b"x").unwrap();
+        std::fs::write(apps.join("org.mozilla.firefox.png"), b"x").unwrap();
+        std::fs::write(actions.join("document-open.png"), b"x").unwrap();
+        std::fs::write(
+            desktop.join("code.desktop"),
+            "[Desktop Entry]\nName=Visual Studio Code\nIcon=vscode\n",
+        )
+        .unwrap();
+        std::fs::write(apps.join("vscode.png"), b"x").unwrap();
+        let index = build_icon_index_from(&[base.join("icons")], &[desktop]);
+        assert!(index.contains_key("firefox"));
+        assert!(index.contains_key("visual-studio-code"));
+        // Non-apps subtrees are not indexed.
+        assert!(!index.contains_key("document-open"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
