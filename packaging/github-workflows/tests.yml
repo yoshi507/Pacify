@@ -2,7 +2,7 @@ name: Pacify tests
 
 on:
   push:
-    branches: [main, rust-rewrite]
+    branches: [main, rust-edition]
   pull_request:
   workflow_dispatch:
 
@@ -12,10 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
@@ -23,4 +23,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Run unit tests
-        run: cargo test --locked
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+            export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=x86-64"
+          fi
+          cargo test --locked

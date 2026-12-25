@@ -63,7 +63,7 @@ sudo apt install ./dist/pacify_*.deb
 ```
 
 The `.deb` installs the native binary, a desktop launcher, and its icon. It is
-an `amd64` package (the Python version was architecture-independent) and
+an `amd64` or `arm64` package (the Python version was architecture-independent) and
 declares `pkexec` plus the GUI runtime libraries as dependencies
 (including `libxkbcommon-x11-0`, whose absence in v1.0.0 could stop the
 window opening at all). Linux builds are pinned to an old glibc floor
@@ -76,9 +76,10 @@ does not open, run `pacify doctor` and check
 The GitHub release includes direct installer files for all supported desktop
 platforms:
 
-- Debian, Ubuntu, and Linux Mint: `.deb` (install with `sudo apt install ./pacify_1.1.3_amd64.deb`)
-- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.1.3-1.x86_64.rpm`)
-- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.1.3-1-x86_64.pkg.tar.zst`)
+- Debian, Ubuntu, and Linux Mint (x86_64): `.deb` (install with `sudo apt install ./pacify_1.1.4_amd64.deb`)
+- Raspberry Pi 3/4/5, 64-bit Raspberry Pi OS (arm64): `.deb` (`curl -LO https://github.com/yoshi507/Pacify/releases/download/v1.1.4/pacify_1.1.4_arm64.deb && sudo apt install ./pacify_1.1.4_arm64.deb`) or `Pacify-1.1.4-linux-aarch64.tar.gz` portable tarball
+- Fedora and other RPM-based distributions: `.rpm` (install with `sudo dnf install ./pacify-1.1.4-1.x86_64.rpm`)
+- Arch Linux and Arch-based distributions: `.pkg.tar.zst` (install with `sudo pacman -U ./pacify-1.1.4-1-x86_64.pkg.tar.zst`)
 - Any Linux distribution with Flatpak: `.flatpak` (install with `flatpak install --user ./Pacify.flatpak`)
 - Windows: `.exe`
 - macOS: `.dmg`
@@ -94,12 +95,13 @@ GitHub Actions. Open the repository's **Actions** tab and select
 `packaging/github-workflows/` on this branch until it is moved into
 `.github/workflows/` — see RUST_REWRITE.md) runs on pushes to `main` and
 `rust-rewrite`, version tags beginning with `v`, or manual dispatch. Branch
-pushes only produce workflow artifacts; publishing installers to the v1.1.3
+pushes only produce workflow artifacts; publishing installers to the v1.1.4
 release happens only for version tags or a manual dispatch.
 
-Each successful run publishes six downloadable artifacts:
+Each successful run publishes seven downloadable artifacts:
 `Pacify-Windows-EXE`, `Pacify-macOS-DMG`, `Pacify-Linux-DEB`,
-`Pacify-Linux-Flatpak`, `Pacify-Linux-RPM`, and `Pacify-Linux-Arch`. The
+`Pacify-Linux-DEB-arm64`, `Pacify-Linux-Flatpak`, `Pacify-Linux-RPM`,
+and `Pacify-Linux-Arch`. The
 Windows build is a single-file executable; the macOS build is a compressed DMG
 containing `Pacify.app`.
 

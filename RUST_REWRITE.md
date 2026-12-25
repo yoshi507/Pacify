@@ -215,3 +215,16 @@ hashmap lookup, image decode/resize off-thread capped and queued
 (max 2), available()/updater_available() cached from detection,
 manager probes serialised on <=2-core machines, and a frame watchdog
 logs any frame over 250ms with page/stage to startup.log.
+
+
+## v1.1.4: Linux arm64 (Raspberry Pi)
+
+- Native arm64 `.deb` (`pacify_1.1.4_arm64.deb`) and portable tarball
+  (`Pacify-1.1.4-linux-aarch64.tar.gz`) built on `ubuntu-22.04-arm`
+  (glibc floor 2.35, ELF aarch64 verified in CI) for Raspberry Pi 3/4/5
+  on 64-bit Raspberry Pi OS. `packaging/build_deb.sh` is now
+  architecture-aware (amd64 keeps the x86-64 baseline CPU flags; arm64
+  uses generic aarch64). CI unit tests also run on Linux arm64.
+- arm64 assets publish independently of the Windows/macOS/Flatpak/RPM/
+  Arch jobs. No feature changes; Python version remains on `main` and
+  the Rust edition remains on `rust-edition` (no merge).

@@ -3,12 +3,12 @@
 %global debug_package %{nil}
 
 Name:           pacify
-Version:        1.1.3
+Version:        1.1.4
 Release:        1
 Summary:        Lightweight cross-platform package manager frontend
 License:        Unknown
 BuildArch:      x86_64
-Source0:        pacify-1.1.3.tar.gz
+Source0:        pacify-1.1.4.tar.gz
 Requires:       glibc >= 2.35
 Requires:       polkit
 Requires:       libxkbcommon
@@ -22,7 +22,7 @@ Pacify is a lightweight desktop application for discovering, installing,
 removing, and updating software through package managers available on Linux.
 
 %prep
-%setup -q -n pacify-1.1.3
+%setup -q -n pacify-1.1.4
 
 %build
 export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=x86-64"
@@ -46,7 +46,7 @@ install -m 0644 packaging/pacify.svg %{buildroot}/usr/share/icons/hicolor/scalab
 /usr/share/icons/hicolor/scalable/apps/pacify.svg
 
 %changelog
-* Mon Dec 14 2026 Pacify maintainers - 1.1.3-1
+* Mon Dec 14 2026 Pacify maintainers - 1.1.4-1
 - Invisible-window/CPU fix: single instance, centred opaque window, throttled repaint
 
 * Mon Dec 14 2026 Pacify maintainers - 1.1.1-1
